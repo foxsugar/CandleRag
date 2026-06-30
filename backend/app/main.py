@@ -1,0 +1,87 @@
+import logging
+import sys
+import time
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.base import BaseHTTPMiddleware
+
+from app.api.routes import chat_router, knowledge_router, document_router, agent_router, analytics_router
+from app.db.session import init_db, async_engine
+from app.config.settings import settings
+
+# ── 日志配置（在所有 import 之后、app 创建之前，确保 uvicorn 不会覆盖） ──
+# uvicorn 启动时会检查 root logger 是否已有 handler，有则跳过自己的默认配置。
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s  %(levelname)-7s  %(name)-30s  %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S",
+    stream=sys.stdout,
+    force=True,
+)
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    logger.info("Starting up...")
+    await init_db()
+    logger.info("Database tables created/verified.")
+    yield
+    logger.info("Shutting down...")
+    await async_engine.dispose()
+    logger.info("Database connections closed.")
+
+
+app = FastAPI(
+    title="RAG + Agent API",
+    description="Backend API for RAG + Agent intelligent Q&A system",
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+# ── 请求日志中间件 ────────────────────────────────────────────
+class RequestLoggingMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request: Request, call_next):
+        start = time.time()
+        response = await call_next(request)
+        cost = time.time() - start
+        logger.info(
+            f"{request.method:7s} {request.url.path:40s} "
+            f"{response.status_code}  ({cost:.3f}s)"
+        )
+        return response
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.CORS_ORIGINS,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.add_middleware(RequestLoggingMiddleware)
+
+app.include_router(chat_router, prefix="/api/v1/chat", tags=["Chat"])
+app.include_router(knowledge_router, prefix="/api/v1/knowledge", tags=["Knowledge"])
+app.include_router(document_router, prefix="/api/v1", tags=["Documents"])
+app.include_router(agent_router, prefix="/api/v1/agent", tags=["Agent"])
+app.include_router(analytics_router, prefix="/api/v1/analytics", tags=["Analytics"])
+
+
+@app.get("/api/v1/health")
+async def health_check():
+    logger.info("hea")
+    return {"status": "ok", "version": "1.0.0"}
+
+
+if __name__ == '__main__':
+    import uvicorn
+    uvicorn.run(
+        "app.main:app",
+        host="0.0.0.0",
+        port=8000,
+        reload=False,  # Debug 模式下必须关掉 reload，否则 uvicorn fork 子进程导致断点不生效
+        log_level="info",
+    )

@@ -1,0 +1,14 @@
+node_modules/
+.env
+__pycache__/
+*.pyc
+.venv/
+chroma_data/
+dist/
+.nuxt/
+.output/
+*.egg-info/
+.DS_Store
+.idea/
+.vscode/
+*.log
