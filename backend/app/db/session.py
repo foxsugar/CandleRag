@@ -1,14 +1,13 @@
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy.pool import NullPool
 
 from app.config.settings import settings
 
 async_engine = create_async_engine(
     settings.DATABASE_URL,
     echo=settings.DEBUG,
-    pool_size=10,
-    max_overflow=20,
-    pool_recycle=3600,
+    poolclass=NullPool,  # 开发环境禁用连接池，避免与 PyCharm 调试器的事件循环冲突
 )
 
 async_session = async_sessionmaker(
@@ -22,12 +21,6 @@ class Base(DeclarativeBase):
     pass
 
 
-async def get_db_session():
-    async with async_session() as session:
-        try:
-            yield session
-        finally:
-            await session.close()
 
 
 async def init_db():

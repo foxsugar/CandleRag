@@ -67,11 +67,29 @@ def split_text_into_chunks(
 
 def parse_document(file_path: str, file_type: str) -> str:
     """解析文档为纯文本"""
-    from unstructured.partition.auto import partition
+    # 纯文本格式直接读取
+    text_extensions = {"txt", "md", "csv"}
+    if file_type.lower() in text_extensions:
+        with open(file_path, "r", encoding="utf-8", errors="replace") as f:
+            return f.read()
 
-    elements = partition(filename=file_path)
-    text = "\n\n".join([str(el) for el in elements])
-    return text
+    # PDF 使用 pdfplumber（Windows 兼容性好，无需 poppler/tesseract）
+    if file_type.lower() == "pdf":
+        import pdfplumber
+        with pdfplumber.open(file_path) as pdf:
+            pages = [page.extract_text() or "" for page in pdf.pages]
+        return "\n\n".join(pages)
+
+    # DOCX 使用 unstructured
+    if file_type.lower() == "docx":
+        from unstructured.partition.docx import partition_docx
+        elements = partition_docx(filename=file_path)
+        return "\n\n".join([str(el) for el in elements])
+
+    # DOC 等其它格式使用 unstructured 通用解析
+    from unstructured.partition.auto import partition
+    elements = partition(filename=file_path, strategy="fast")
+    return "\n\n".join([str(el) for el in elements])
 
 
 @shared_task(
@@ -135,6 +153,13 @@ def process_document(self, document_id: str):
                 vector_store = get_vector_store()
                 collection_name = kb.chroma_collection
 
+                # 初始化嵌入函数（与 RAG 保持一致）
+                from langchain_ollama import OllamaEmbeddings
+                emb_fn = OllamaEmbeddings(
+                    model=settings.EMBEDDING_MODEL,
+                    base_url=settings.OLLAMA_BASE_URL,
+                )
+
                 chroma_ids = []
                 chunk_records = []
                 all_embeddings = []
@@ -156,14 +181,9 @@ def process_document(self, document_id: str):
                         },
                     })
 
-                    # 使用 LiteLLM 生成嵌入（同步调用）
+                    # 使用 OllamaEmbeddings 生成嵌入
                     try:
-                        from litellm import embedding
-                        emb_response = embedding(
-                            model=settings.EMBEDDING_MODEL,
-                            input=[chunk_text],
-                        )
-                        embedding_vec = emb_response.data[0]["embedding"]
+                        embedding_vec = emb_fn.embed_query(chunk_text)
                     except Exception as e:
                         logger.warning(f"Embedding failed for chunk {i}, using zeros: {e}")
                         embedding_vec = [0.0] * settings.EMBEDDING_DIMENSION

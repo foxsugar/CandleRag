@@ -158,6 +158,14 @@ async def reindex_document(
     try:
         from app.tasks.document_tasks import process_document
         process_document.delay(doc_id)
-        return {"message": "已重新触发文档处理"}
+        logger.info(f"Dispatched reindex task: {doc_id}")
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"触发重新处理失败: {e}")
+        logger.warning(f"Failed to dispatch Celery task for reindex: {e}")
+        # Celery 不可用时，同步处理（开发环境回退）
+        try:
+            from app.tasks.document_tasks import process_document as sync_process
+            sync_process(doc_id)
+        except Exception as processing_error:
+            logger.error(f"Sync document processing failed: {processing_error}")
+            raise HTTPException(status_code=500, detail=f"触发重新处理失败: {processing_error}")
+    return {"message": "已重新触发文档处理"}

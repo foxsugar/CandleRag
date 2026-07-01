@@ -37,7 +37,7 @@ def _get_llm_client():
 
 def _create_pipeline(db: AsyncSession, vector_store: VectorStoreManager) -> RAGPipeline:
     """创建 RAG Pipeline 实例"""
-    from langchain_community.embeddings import OllamaEmbeddings
+    from langchain_ollama import OllamaEmbeddings
 
     try:
         embedding_fn = OllamaEmbeddings(
@@ -103,6 +103,7 @@ async def chat_completions(
 
     # 5. 创建 Pipeline 并执行
     pipeline = _create_pipeline(db, vector_store)
+
 
     async def event_generator():
         start_time = time.time()
