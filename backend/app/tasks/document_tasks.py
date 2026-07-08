@@ -1,4 +1,4 @@
-"""文档处理 Celery 任务：解析 → 切片 → 嵌入"""
+"""文档处理 Celery 任务：解析 → 切片 → 嵌入（Phase 3: 支持图片 OCR）"""
 import logging
 import os
 from typing import List
@@ -16,6 +16,14 @@ from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
+# ── 支持的文件类型（Phase 3 新增图片类型） ──────────────────────
+TEXT_EXTENSIONS = {"txt", "md", "csv"}
+PDF_EXTENSIONS = {"pdf"}
+DOCX_EXTENSIONS = {"docx", "doc"}
+IMAGE_EXTENSIONS = {"png", "jpg", "jpeg", "webp", "bmp"}
+
+ALL_EXTENSIONS = TEXT_EXTENSIONS | PDF_EXTENSIONS | DOCX_EXTENSIONS | IMAGE_EXTENSIONS
+
 
 def split_text_into_chunks(
     text: str,
@@ -23,10 +31,7 @@ def split_text_into_chunks(
     chunk_overlap: int = 128,
     separators: List[str] = None,
 ) -> List[str]:
-    """将文本按指定策略切片
-
-    使用固定大小切片，按分隔符优先分割。
-    """
+    """将文本按指定策略切片"""
     if separators is None:
         separators = ["\n\n", "\n", "。", "！", "？", "，", " ", ""]
 
@@ -45,14 +50,13 @@ def split_text_into_chunks(
         end = min(start + chunk_size, text_len)
 
         if end < text_len:
-            # 尝试在分隔符位置分割
             best_pos = -1
             for sep in separators:
                 pos = text.rfind(sep, start, end)
                 if pos > best_pos:
                     best_pos = pos
                     if sep == "":
-                        break  # 空分隔符意味着按字符分割
+                        break
             if best_pos > start:
                 end = best_pos + len(sep) if len(sep) > 0 else best_pos + 1
 
@@ -66,31 +70,68 @@ def split_text_into_chunks(
 
 
 def parse_document(file_path: str, file_type: str) -> str:
-    """解析文档为纯文本"""
-    # 纯文本格式直接读取
-    text_extensions = {"txt", "md", "csv"}
-    if file_type.lower() in text_extensions:
+    """解析文档为纯文本（Phase 3: 支持图片 OCR）"""
+    file_type = file_type.lower()
+
+    # 纯文本格式
+    if file_type in TEXT_EXTENSIONS:
         with open(file_path, "r", encoding="utf-8", errors="replace") as f:
             return f.read()
 
-    # PDF 使用 pdfplumber（Windows 兼容性好，无需 poppler/tesseract）
-    if file_type.lower() == "pdf":
+    # PDF
+    if file_type in PDF_EXTENSIONS:
         import pdfplumber
         with pdfplumber.open(file_path) as pdf:
             pages = [page.extract_text() or "" for page in pdf.pages]
         return "\n\n".join(pages)
 
-    # DOCX 使用 unstructured
-    if file_type.lower() == "docx":
-        from unstructured.partition.docx import partition_docx
-        elements = partition_docx(filename=file_path)
-        return "\n\n".join([str(el) for el in elements])
+    # DOCX / DOC
+    if file_type in DOCX_EXTENSIONS:
+        try:
+            from unstructured.partition.docx import partition_docx
+            elements = partition_docx(filename=file_path)
+            return "\n\n".join([str(el) for el in elements])
+        except Exception:
+            from unstructured.partition.auto import partition
+            elements = partition(filename=file_path, strategy="fast")
+            return "\n\n".join([str(el) for el in elements])
 
-    # DOC 等其它格式使用 unstructured 通用解析
+    # ── Phase 3: 图片 OCR ──────────────────────────────────────
+    if file_type in IMAGE_EXTENSIONS:
+        return _ocr_image(file_path)
+
+    # 其他格式（回退到 unstructured 通用解析）
     from unstructured.partition.auto import partition
     elements = partition(filename=file_path, strategy="fast")
     return "\n\n".join([str(el) for el in elements])
 
+
+def _ocr_image(image_path: str) -> str:
+    """使用 OCR 提取图片中的文字"""
+    try:
+        from app.core.rag.ocr_processor import get_ocr_processor
+        ocr = get_ocr_processor()
+        text = ocr.extract_text(image_path)
+
+        # 添加图片元数据标记
+        if text:
+            return f"[图片OCR提取]: {image_path}\n\n{text}"
+        else:
+            return f"[图片OCR提取]: {image_path}（未识别到文字）"
+    except Exception as e:
+        logger.error(f"OCR failed for {image_path}: {e}")
+        return f"[图片OCR提取失败]: {image_path}"
+
+
+# ── 支持的格式描述 ──────────────────────────────────────────────
+
+def get_supported_extensions_description() -> str:
+    """获取支持的文件格式描述"""
+    all_exts = sorted(ALL_EXTENSIONS)
+    return ", ".join(all_exts)
+
+
+# ── Celery 任务 ─────────────────────────────────────────────────
 
 @shared_task(
     bind=True,
@@ -99,10 +140,7 @@ def parse_document(file_path: str, file_type: str) -> str:
     name="process_document",
 )
 def process_document(self, document_id: str):
-    """处理文档任务：解析 → 切片 → 嵌入 → 写入 Chroma
-
-    这是一个同步任务，通过 Celery Worker 在后台执行。
-    """
+    """处理文档任务：解析 → 切片 → 嵌入 → 写入 Chroma"""
     import asyncio
 
     async def _process():
@@ -127,7 +165,6 @@ def process_document(self, document_id: str):
                 return
 
             try:
-                # 更新状态为处理中
                 await _update_status(db, doc, DocumentStatus.processing)
 
                 # 1. 解析文档
@@ -153,7 +190,6 @@ def process_document(self, document_id: str):
                 vector_store = get_vector_store()
                 collection_name = kb.chroma_collection
 
-                # 初始化嵌入函数（与 RAG 保持一致）
                 from langchain_ollama import OllamaEmbeddings
                 emb_fn = OllamaEmbeddings(
                     model=settings.EMBEDDING_MODEL,
@@ -181,7 +217,6 @@ def process_document(self, document_id: str):
                         },
                     })
 
-                    # 使用 OllamaEmbeddings 生成嵌入
                     try:
                         embedding_vec = emb_fn.embed_query(chunk_text)
                     except Exception as e:

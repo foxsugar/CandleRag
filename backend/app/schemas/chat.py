@@ -2,6 +2,14 @@ from pydantic import BaseModel, Field
 from typing import Optional, List
 
 
+class AgentConfigSchema(BaseModel):
+    """Agent 配置 schema"""
+    enabled: bool = False
+    max_retries: int = 2
+    tools: List[str] = ["retriever"]
+    enable_web_search: bool = False
+
+
 class ChatRequest(BaseModel):
     conversation_id: Optional[str] = None
     kb_id: Optional[str] = None
@@ -9,7 +17,7 @@ class ChatRequest(BaseModel):
     model: str = "openai/deepseek-r1"
     temperature: float = 0.7
     stream: bool = True
-    agent_config: Optional[dict] = None
+    agent_config: Optional[AgentConfigSchema] = None
 
 
 class Citation(BaseModel):
@@ -57,3 +65,40 @@ class ConversationResponse(BaseModel):
 
 class ConversationDetail(ConversationResponse):
     messages: List = []
+
+
+# ========== Agent 配置管理 Schema ==========
+
+class AgentConfigCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=200)
+    description: Optional[str] = None
+    model_name: str = "openai/deepseek-r1"
+    temperature: float = Field(default=0.7, ge=0, le=2.0)
+    max_retries: int = Field(default=2, ge=0, le=10)
+    tools: List[str] = ["retriever"]
+    system_prompt: Optional[str] = None
+
+
+class AgentConfigUpdate(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    model_name: Optional[str] = None
+    temperature: Optional[float] = Field(default=None, ge=0, le=2.0)
+    max_retries: Optional[int] = Field(default=None, ge=0, le=10)
+    tools: Optional[List[str]] = None
+    system_prompt: Optional[str] = None
+    is_active: Optional[bool] = None
+
+
+class AgentConfigResponse(BaseModel):
+    id: str
+    name: str
+    description: Optional[str] = None
+    model_name: str
+    temperature: float
+    max_retries: int
+    tools: Optional[List[str]] = None
+    system_prompt: Optional[str] = None
+    is_active: bool
+    created_at: str
+    updated_at: str

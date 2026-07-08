@@ -24,11 +24,18 @@ export const useChatStore = defineStore('chat', {
     messages: [] as Message[],
     isGenerating: false,
     streamingContent: '',
+    // Agent 相关状态
+    agentMode: false,
+    agentMaxRetries: 2,
+    agentEnableWebSearch: false,
+    currentAgentThoughts: [] as any[],
+    currentToolCalls: [] as any[],
   }),
 
   getters: {
     currentMessages: (state) => state.messages,
     conversationList: (state) => state.conversations,
+    isAgentMode: (state) => state.agentMode,
   },
 
   actions: {
@@ -59,6 +66,40 @@ export const useChatStore = defineStore('chat', {
 
     setConversations(list: Conversation[]) {
       this.conversations = list
+    },
+
+    // Agent 相关 actions
+    toggleAgentMode(enabled: boolean) {
+      this.agentMode = enabled
+    },
+
+    setAgentMaxRetries(retries: number) {
+      this.agentMaxRetries = retries
+    },
+
+    setAgentEnableWebSearch(enabled: boolean) {
+      this.agentEnableWebSearch = enabled
+    },
+
+    addAgentThought(thought: any) {
+      this.currentAgentThoughts.push(thought)
+    },
+
+    clearAgentThoughts() {
+      this.currentAgentThoughts = []
+    },
+
+    addToolCall(tool: any) {
+      this.currentToolCalls.push(tool)
+    },
+
+    clearToolCalls() {
+      this.currentToolCalls = []
+    },
+
+    resetAgentState() {
+      this.currentAgentThoughts = []
+      this.currentToolCalls = []
     },
   },
 })

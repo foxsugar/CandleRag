@@ -7,7 +7,10 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from app.api.routes import chat_router, knowledge_router, document_router, agent_router, analytics_router
+from app.api.routes import (
+    chat_router, knowledge_router, document_router, agent_router, analytics_router,
+    auth_router, feedback_router, export_router, annotation_router,
+)
 from app.db.session import init_db, async_engine
 from app.config.settings import settings
 
@@ -63,11 +66,18 @@ app.add_middleware(
 
 app.add_middleware(RequestLoggingMiddleware)
 
+# ── Phase 1-3 路由 ──
 app.include_router(chat_router, prefix="/api/v1/chat", tags=["Chat"])
 app.include_router(knowledge_router, prefix="/api/v1/knowledge", tags=["Knowledge"])
 app.include_router(document_router, prefix="/api/v1", tags=["Documents"])
 app.include_router(agent_router, prefix="/api/v1/agent", tags=["Agent"])
 app.include_router(analytics_router, prefix="/api/v1/analytics", tags=["Analytics"])
+
+# ── Phase 4 新路由 ──
+app.include_router(auth_router, prefix="/api/v1/auth", tags=["Auth"])
+app.include_router(feedback_router, prefix="/api/v1", tags=["Feedback"])
+app.include_router(export_router, prefix="/api/v1", tags=["Export"])
+app.include_router(annotation_router, prefix="/api/v1", tags=["Annotations"])
 
 
 @app.get("/api/v1/health")

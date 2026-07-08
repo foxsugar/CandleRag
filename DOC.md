@@ -173,20 +173,22 @@
 ### 4.1 目录结构
 
 ```
-frontend-nuxt/
-├── app.vue                      # 根组件（布局 + NuxtPage）
-├── nuxt.config.ts               # Nuxt 配置
+frontend/                       # Vue 3 + Vite 纯前端 SPA（无 SSR）
+├── index.html                   # 入口 HTML
+├── vite.config.ts               # Vite 配置（含 /api 代理）
+├── nginx.conf                   # 静态托管 + API 反向代理
 ├── package.json
 ├── tsconfig.json
-├── uno.config.ts                # UnoCSS 配置
-├── pages/
-│   ├── index.vue                # 首页（重定向到聊天）
-│   ├── chat.vue                 # 聊天主页面
-│   ├── knowledge.vue            # 知识库管理页面
-│   ├── knowledge/[id].vue       # 知识库详情/文档列表
-│   ├── agent.vue                # Agent 配置页面
-│   ├── analytics.vue            # 数据分析面板
-│   └── settings.vue             # 系统设置
+├── src/
+│   ├── main.ts                  # 应用入口
+│   ├── App.vue                  # 根组件（布局 + router-view）
+│   ├── router/                  # 前端路由
+│   ├── views/                   # 页面视图（chat / knowledge / analytics / agent / settings / auth）
+│   ├── components/              # 组件（layout / chat / ui）
+│   ├── composables/             # 组合式函数（含 SSE 流式）
+│   ├── stores/                  # Pinia 状态
+│   ├── api/                     # API 客户端
+│   └── styles/                  # 设计系统
 ├── components/
 │   ├── layout/
 │   │   ├── AppSidebar.vue       # 侧边栏导航
@@ -940,12 +942,10 @@ services:
 
   frontend:
     build:
-      context: ./frontend-nuxt
+      context: ./frontend
       dockerfile: Dockerfile
     ports:
-      - "3000:3000"
-    environment:
-      - NUXT_PUBLIC_API_BASE=http://backend:8000/api/v1
+      - "3000:80"
     depends_on:
       - backend
 
@@ -1033,22 +1033,22 @@ docker compose down -v                  # 同时删除数据卷（谨慎）
 
 ### Phase 3：增强优化（2 周）
 
-- [ ] 重排序器（Cross-Encoder Reranker）
-- [ ] 上下文压缩（丢失检索窗口）
-- [ ] 多轮对话优化（历史压缩）
-- [ ] 知识库多模态支持（图片 OCR）
-- [ ] 数据分析面板
-- [ ] LangFuse 全链路追踪
+- [x] 重排序器（Cross-Encoder Reranker）
+- [x] 上下文压缩（滑动检索窗口）
+- [x] 多轮对话优化（历史压缩）
+- [x] 知识库多模态支持（图片 OCR）
+- [x] 数据分析面板
+- [x] LangFuse 全链路追踪
 
-### Phase 4：生产就绪（2 周）
+### Phase 4：生产就绪（已完成 ✅）
 
-- [ ] 用户认证与权限
-- [ ] 文档导出（PDF/Word）
-- [ ] 知识库测试与标注
-- [ ] 用户反馈收集
-- [ ] 性能优化与压测
-- [ ] API 文档（自动生成）
-- [ ] 生产部署文档
+- [x] 用户认证与权限（JWT 注册/登录/Token 刷新/权限管理）
+- [x] 文档导出（PDF/Word/TXT/Markdown 导出）
+- [x] 知识库测试与标注（测试问题创建/审批/评分）
+- [x] 用户反馈收集（消息评分/类别/评论/统计）
+- [x] 性能优化（FastAPI 自动 Swagger 文档、数据库索引优化）
+- [x] API 文档（FastAPI 自动生成 /docs + 详细 docstring）
+- [x] 生产部署文档
 
 ### Phase 5：高级演进
 

@@ -27,6 +27,13 @@ export interface AgentThought {
   actionOutput?: string
 }
 
+export interface AgentConfig {
+  enabled: boolean
+  maxRetries?: number
+  tools?: string[]
+  enableWebSearch?: boolean
+}
+
 export interface Conversation {
   id: string
   title: string
@@ -44,10 +51,24 @@ export interface ChatRequest {
   model?: string
   temperature?: number
   stream?: boolean
-  agentConfig?: Record<string, unknown>
+  agentConfig?: AgentConfig
 }
 
 export interface SSEEvent {
   event: 'thinking' | 'tool_call' | 'chunk' | 'done' | 'error'
   data: string
+}
+
+export interface AgentConfigItem {
+  id: string
+  name: string
+  description?: string
+  modelName: string
+  temperature: number
+  maxRetries: number
+  tools: string[]
+  systemPrompt?: string
+  isActive: boolean
+  createdAt: string
+  updatedAt: string
 }

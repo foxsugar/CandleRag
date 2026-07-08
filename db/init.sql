@@ -19,6 +19,62 @@ CREATE TABLE IF NOT EXISTS knowledge_bases (
     INDEX idx_created_at (created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- ── Phase 4: 用户表 ──
+CREATE TABLE IF NOT EXISTS users (
+    id VARCHAR(36) NOT NULL PRIMARY KEY,
+    username VARCHAR(50) NOT NULL,
+    email VARCHAR(200) NOT NULL,
+    hashed_password VARCHAR(255) NOT NULL,
+    display_name VARCHAR(100),
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    is_superuser TINYINT(1) NOT NULL DEFAULT 0,
+    last_login_at DATETIME(3),
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    UNIQUE INDEX idx_username (username),
+    UNIQUE INDEX idx_email (email)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ── Phase 4: 消息反馈表 ──
+CREATE TABLE IF NOT EXISTS message_feedback (
+    id VARCHAR(36) NOT NULL PRIMARY KEY,
+    message_id VARCHAR(36) NOT NULL,
+    user_id VARCHAR(36),
+    rating INT NOT NULL DEFAULT 3,
+    category VARCHAR(50),
+    comment TEXT,
+    meta_data JSON,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    INDEX idx_message_id (message_id),
+    INDEX idx_user_id (user_id),
+    INDEX idx_rating (rating),
+    FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ── Phase 4: 知识库标注表 ──
+CREATE TABLE IF NOT EXISTS knowledge_annotations (
+    id VARCHAR(36) NOT NULL PRIMARY KEY,
+    kb_id VARCHAR(36) NOT NULL,
+    user_id VARCHAR(36),
+    question VARCHAR(1000) NOT NULL,
+    expected_answer TEXT,
+    actual_answer TEXT,
+    retrieved_chunks JSON,
+    relevance_score INT,
+    is_approved TINYINT(1),
+    notes TEXT,
+    meta_data JSON,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    INDEX idx_kb_id (kb_id),
+    INDEX idx_user_id (user_id),
+    INDEX idx_is_approved (is_approved),
+    FOREIGN KEY (kb_id) REFERENCES knowledge_bases(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- 文档表
 CREATE TABLE IF NOT EXISTS documents (
     id VARCHAR(36) NOT NULL PRIMARY KEY,
@@ -40,6 +96,62 @@ CREATE TABLE IF NOT EXISTS documents (
     FOREIGN KEY (kb_id) REFERENCES knowledge_bases(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- ── Phase 4: 用户表 ──
+CREATE TABLE IF NOT EXISTS users (
+    id VARCHAR(36) NOT NULL PRIMARY KEY,
+    username VARCHAR(50) NOT NULL,
+    email VARCHAR(200) NOT NULL,
+    hashed_password VARCHAR(255) NOT NULL,
+    display_name VARCHAR(100),
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    is_superuser TINYINT(1) NOT NULL DEFAULT 0,
+    last_login_at DATETIME(3),
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    UNIQUE INDEX idx_username (username),
+    UNIQUE INDEX idx_email (email)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ── Phase 4: 消息反馈表 ──
+CREATE TABLE IF NOT EXISTS message_feedback (
+    id VARCHAR(36) NOT NULL PRIMARY KEY,
+    message_id VARCHAR(36) NOT NULL,
+    user_id VARCHAR(36),
+    rating INT NOT NULL DEFAULT 3,
+    category VARCHAR(50),
+    comment TEXT,
+    meta_data JSON,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    INDEX idx_message_id (message_id),
+    INDEX idx_user_id (user_id),
+    INDEX idx_rating (rating),
+    FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ── Phase 4: 知识库标注表 ──
+CREATE TABLE IF NOT EXISTS knowledge_annotations (
+    id VARCHAR(36) NOT NULL PRIMARY KEY,
+    kb_id VARCHAR(36) NOT NULL,
+    user_id VARCHAR(36),
+    question VARCHAR(1000) NOT NULL,
+    expected_answer TEXT,
+    actual_answer TEXT,
+    retrieved_chunks JSON,
+    relevance_score INT,
+    is_approved TINYINT(1),
+    notes TEXT,
+    meta_data JSON,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    INDEX idx_kb_id (kb_id),
+    INDEX idx_user_id (user_id),
+    INDEX idx_is_approved (is_approved),
+    FOREIGN KEY (kb_id) REFERENCES knowledge_bases(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- 文档切片表
 CREATE TABLE IF NOT EXISTS document_chunks (
     id VARCHAR(36) NOT NULL PRIMARY KEY,
@@ -58,6 +170,62 @@ CREATE TABLE IF NOT EXISTS document_chunks (
     FOREIGN KEY (kb_id) REFERENCES knowledge_bases(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- ── Phase 4: 用户表 ──
+CREATE TABLE IF NOT EXISTS users (
+    id VARCHAR(36) NOT NULL PRIMARY KEY,
+    username VARCHAR(50) NOT NULL,
+    email VARCHAR(200) NOT NULL,
+    hashed_password VARCHAR(255) NOT NULL,
+    display_name VARCHAR(100),
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    is_superuser TINYINT(1) NOT NULL DEFAULT 0,
+    last_login_at DATETIME(3),
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    UNIQUE INDEX idx_username (username),
+    UNIQUE INDEX idx_email (email)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ── Phase 4: 消息反馈表 ──
+CREATE TABLE IF NOT EXISTS message_feedback (
+    id VARCHAR(36) NOT NULL PRIMARY KEY,
+    message_id VARCHAR(36) NOT NULL,
+    user_id VARCHAR(36),
+    rating INT NOT NULL DEFAULT 3,
+    category VARCHAR(50),
+    comment TEXT,
+    meta_data JSON,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    INDEX idx_message_id (message_id),
+    INDEX idx_user_id (user_id),
+    INDEX idx_rating (rating),
+    FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ── Phase 4: 知识库标注表 ──
+CREATE TABLE IF NOT EXISTS knowledge_annotations (
+    id VARCHAR(36) NOT NULL PRIMARY KEY,
+    kb_id VARCHAR(36) NOT NULL,
+    user_id VARCHAR(36),
+    question VARCHAR(1000) NOT NULL,
+    expected_answer TEXT,
+    actual_answer TEXT,
+    retrieved_chunks JSON,
+    relevance_score INT,
+    is_approved TINYINT(1),
+    notes TEXT,
+    meta_data JSON,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    INDEX idx_kb_id (kb_id),
+    INDEX idx_user_id (user_id),
+    INDEX idx_is_approved (is_approved),
+    FOREIGN KEY (kb_id) REFERENCES knowledge_bases(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- 对话表
 CREATE TABLE IF NOT EXISTS conversations (
     id VARCHAR(36) NOT NULL PRIMARY KEY,
@@ -72,6 +240,62 @@ CREATE TABLE IF NOT EXISTS conversations (
     INDEX idx_kb_id (kb_id),
     INDEX idx_updated_at (updated_at),
     FOREIGN KEY (kb_id) REFERENCES knowledge_bases(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ── Phase 4: 用户表 ──
+CREATE TABLE IF NOT EXISTS users (
+    id VARCHAR(36) NOT NULL PRIMARY KEY,
+    username VARCHAR(50) NOT NULL,
+    email VARCHAR(200) NOT NULL,
+    hashed_password VARCHAR(255) NOT NULL,
+    display_name VARCHAR(100),
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    is_superuser TINYINT(1) NOT NULL DEFAULT 0,
+    last_login_at DATETIME(3),
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    UNIQUE INDEX idx_username (username),
+    UNIQUE INDEX idx_email (email)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ── Phase 4: 消息反馈表 ──
+CREATE TABLE IF NOT EXISTS message_feedback (
+    id VARCHAR(36) NOT NULL PRIMARY KEY,
+    message_id VARCHAR(36) NOT NULL,
+    user_id VARCHAR(36),
+    rating INT NOT NULL DEFAULT 3,
+    category VARCHAR(50),
+    comment TEXT,
+    meta_data JSON,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    INDEX idx_message_id (message_id),
+    INDEX idx_user_id (user_id),
+    INDEX idx_rating (rating),
+    FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ── Phase 4: 知识库标注表 ──
+CREATE TABLE IF NOT EXISTS knowledge_annotations (
+    id VARCHAR(36) NOT NULL PRIMARY KEY,
+    kb_id VARCHAR(36) NOT NULL,
+    user_id VARCHAR(36),
+    question VARCHAR(1000) NOT NULL,
+    expected_answer TEXT,
+    actual_answer TEXT,
+    retrieved_chunks JSON,
+    relevance_score INT,
+    is_approved TINYINT(1),
+    notes TEXT,
+    meta_data JSON,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    INDEX idx_kb_id (kb_id),
+    INDEX idx_user_id (user_id),
+    INDEX idx_is_approved (is_approved),
+    FOREIGN KEY (kb_id) REFERENCES knowledge_bases(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 消息表
@@ -94,6 +318,62 @@ CREATE TABLE IF NOT EXISTS messages (
     FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- ── Phase 4: 用户表 ──
+CREATE TABLE IF NOT EXISTS users (
+    id VARCHAR(36) NOT NULL PRIMARY KEY,
+    username VARCHAR(50) NOT NULL,
+    email VARCHAR(200) NOT NULL,
+    hashed_password VARCHAR(255) NOT NULL,
+    display_name VARCHAR(100),
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    is_superuser TINYINT(1) NOT NULL DEFAULT 0,
+    last_login_at DATETIME(3),
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    UNIQUE INDEX idx_username (username),
+    UNIQUE INDEX idx_email (email)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ── Phase 4: 消息反馈表 ──
+CREATE TABLE IF NOT EXISTS message_feedback (
+    id VARCHAR(36) NOT NULL PRIMARY KEY,
+    message_id VARCHAR(36) NOT NULL,
+    user_id VARCHAR(36),
+    rating INT NOT NULL DEFAULT 3,
+    category VARCHAR(50),
+    comment TEXT,
+    meta_data JSON,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    INDEX idx_message_id (message_id),
+    INDEX idx_user_id (user_id),
+    INDEX idx_rating (rating),
+    FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ── Phase 4: 知识库标注表 ──
+CREATE TABLE IF NOT EXISTS knowledge_annotations (
+    id VARCHAR(36) NOT NULL PRIMARY KEY,
+    kb_id VARCHAR(36) NOT NULL,
+    user_id VARCHAR(36),
+    question VARCHAR(1000) NOT NULL,
+    expected_answer TEXT,
+    actual_answer TEXT,
+    retrieved_chunks JSON,
+    relevance_score INT,
+    is_approved TINYINT(1),
+    notes TEXT,
+    meta_data JSON,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    INDEX idx_kb_id (kb_id),
+    INDEX idx_user_id (user_id),
+    INDEX idx_is_approved (is_approved),
+    FOREIGN KEY (kb_id) REFERENCES knowledge_bases(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Agent 配置表
 CREATE TABLE IF NOT EXISTS agent_configs (
     id VARCHAR(36) NOT NULL PRIMARY KEY,
@@ -107,4 +387,116 @@ CREATE TABLE IF NOT EXISTS agent_configs (
     is_active TINYINT(1) NOT NULL DEFAULT 1,
     created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ── Phase 4: 用户表 ──
+CREATE TABLE IF NOT EXISTS users (
+    id VARCHAR(36) NOT NULL PRIMARY KEY,
+    username VARCHAR(50) NOT NULL,
+    email VARCHAR(200) NOT NULL,
+    hashed_password VARCHAR(255) NOT NULL,
+    display_name VARCHAR(100),
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    is_superuser TINYINT(1) NOT NULL DEFAULT 0,
+    last_login_at DATETIME(3),
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    UNIQUE INDEX idx_username (username),
+    UNIQUE INDEX idx_email (email)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ── Phase 4: 消息反馈表 ──
+CREATE TABLE IF NOT EXISTS message_feedback (
+    id VARCHAR(36) NOT NULL PRIMARY KEY,
+    message_id VARCHAR(36) NOT NULL,
+    user_id VARCHAR(36),
+    rating INT NOT NULL DEFAULT 3,
+    category VARCHAR(50),
+    comment TEXT,
+    meta_data JSON,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    INDEX idx_message_id (message_id),
+    INDEX idx_user_id (user_id),
+    INDEX idx_rating (rating),
+    FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ── Phase 4: 知识库标注表 ──
+CREATE TABLE IF NOT EXISTS knowledge_annotations (
+    id VARCHAR(36) NOT NULL PRIMARY KEY,
+    kb_id VARCHAR(36) NOT NULL,
+    user_id VARCHAR(36),
+    question VARCHAR(1000) NOT NULL,
+    expected_answer TEXT,
+    actual_answer TEXT,
+    retrieved_chunks JSON,
+    relevance_score INT,
+    is_approved TINYINT(1),
+    notes TEXT,
+    meta_data JSON,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    INDEX idx_kb_id (kb_id),
+    INDEX idx_user_id (user_id),
+    INDEX idx_is_approved (is_approved),
+    FOREIGN KEY (kb_id) REFERENCES knowledge_bases(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ── Phase 4: 用户表 ──
+CREATE TABLE IF NOT EXISTS users (
+    id VARCHAR(36) NOT NULL PRIMARY KEY,
+    username VARCHAR(50) NOT NULL,
+    email VARCHAR(200) NOT NULL,
+    hashed_password VARCHAR(255) NOT NULL,
+    display_name VARCHAR(100),
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    is_superuser TINYINT(1) NOT NULL DEFAULT 0,
+    last_login_at DATETIME(3),
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    UNIQUE INDEX idx_username (username),
+    UNIQUE INDEX idx_email (email)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ── Phase 4: 消息反馈表 ──
+CREATE TABLE IF NOT EXISTS message_feedback (
+    id VARCHAR(36) NOT NULL PRIMARY KEY,
+    message_id VARCHAR(36) NOT NULL,
+    user_id VARCHAR(36),
+    rating INT NOT NULL DEFAULT 3,
+    category VARCHAR(50),
+    comment TEXT,
+    meta_data JSON,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    INDEX idx_message_id (message_id),
+    INDEX idx_user_id (user_id),
+    INDEX idx_rating (rating),
+    FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ── Phase 4: 知识库标注表 ──
+CREATE TABLE IF NOT EXISTS knowledge_annotations (
+    id VARCHAR(36) NOT NULL PRIMARY KEY,
+    kb_id VARCHAR(36) NOT NULL,
+    user_id VARCHAR(36),
+    question VARCHAR(1000) NOT NULL,
+    expected_answer TEXT,
+    actual_answer TEXT,
+    retrieved_chunks JSON,
+    relevance_score INT,
+    is_approved TINYINT(1),
+    notes TEXT,
+    meta_data JSON,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    INDEX idx_kb_id (kb_id),
+    INDEX idx_user_id (user_id),
+    INDEX idx_is_approved (is_approved),
+    FOREIGN KEY (kb_id) REFERENCES knowledge_bases(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

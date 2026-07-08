@@ -35,6 +35,11 @@
       <div v-if="isUser" class="text-xs text-gray-400 mt-1">
         {{ timestamp }}
       </div>
+
+      <!-- Phase 4: 用户反馈 -->
+      <div v-if="!isUser && !isStreaming && messageId" class="mt-1">
+        <FeedbackForm :message-id="messageId" />
+      </div>
     </div>
   </div>
 </template>
@@ -43,6 +48,7 @@
 import { computed } from 'vue'
 import CitationCard from '~/components/chat/CitationCard.vue'
 import AgentThought from '~/components/chat/AgentThought.vue'
+import FeedbackForm from '~/components/chat/FeedbackForm.vue'
 
 const props = defineProps<{
   role: 'user' | 'assistant'
@@ -51,6 +57,7 @@ const props = defineProps<{
   agentThoughts?: any[]
   isStreaming?: boolean
   timestamp?: string
+  messageId?: string
 }>()
 
 const isUser = computed(() => props.role === 'user')

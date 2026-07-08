@@ -9,6 +9,10 @@
 
 <script setup lang="ts">
 import AppSidebar from '~/components/layout/AppSidebar.vue'
+import { useAuth } from '~/composables/useAuth'
+
+// 初始化认证状态
+useAuth()
 </script>
 
 <style>

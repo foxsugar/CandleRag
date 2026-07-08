@@ -1,4 +1,4 @@
-"""文档上传与管理 API"""
+"""文档上传与管理 API（Phase 3：支持图片上传）"""
 import logging
 import os
 import tempfile
@@ -18,7 +18,8 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-ALLOWED_EXTENSIONS = {".pdf", ".docx", ".doc", ".txt", ".md", ".csv"}
+# Phase 3: 支持图片文件类型
+ALLOWED_EXTENSIONS = {".pdf", ".docx", ".doc", ".txt", ".md", ".csv", ".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 
 
 def _doc_to_response(doc) -> DocumentResponse:

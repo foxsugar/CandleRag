@@ -6,7 +6,7 @@
 
 | 层级 | 技术 | 用途 |
 |------|------|------|
-| 前端 | Vue 3 + Nuxt 3 + Element Plus + UnoCSS | 用户界面 |
+| 前端 | Vue 3 + Vite + Pinia + vue-router + ECharts | 纯客户端渲染（SPA，无 SSR） |
 | 状态管理 | Pinia + TypeScript | 前端状态 |
 | 后端 API | FastAPI + Python 3.12+ | REST / SSE |
 | Agent 编排 | LangGraph | 图工作流 |
@@ -21,10 +21,10 @@
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│                  Nuxt 3 (Vue 3) Frontend                    │
-│       Element Plus + UnoCSS + Pinia + TypeScript           │
+│            Vue 3 + Vite 前端（纯客户端渲染 SPA）              │
+│   由 nginx 托管静态文件，通过反向代理调用后端 API / SSE       │
 └─────────────────────────┬───────────────────────────────────┘
-                          │ HTTP / SSE
+                          │ HTTP / SSE（同源代理，无跨域）
                           ▼
 ┌─────────────────────────────────────────────────────────────┐
 │                  FastAPI Backend                             │
@@ -94,18 +94,19 @@ docker compose up -d mysql chroma redis minio
 uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-#### 前端
+#### 前端（纯客户端渲染 SPA，无 SSR）
 
 ```bash
-cd frontend-nuxt
+cd frontend
 
 # 安装依赖
-pnpm install
+npm install
 
-# 启动开发服务器
-pnpm dev
+# 启动开发服务器（Vite 默认 http://localhost:5173，已内置 /api 代理到后端 8000）
+npm run dev
 
-# 访问 http://localhost:3000
+# 生产构建（输出到 dist/，由 nginx 托管，不再有 Node SSR 服务）
+npm run build
 ```
 
 ## 项目结构
@@ -125,12 +126,16 @@ rag_learn/
 │   │   ├── schemas/          # Pydantic 模式
 │   │   └── tasks/            # Celery 任务
 │   └── requirements.txt
-├── frontend-nuxt/             # Nuxt 3 前端
-│   ├── pages/                # 页面
-│   ├── components/           # 组件
-│   ├── composables/          # 组合式函数
-│   ├── stores/               # Pinia 状态
-│   └── types/                # TypeScript 类型
+├── frontend/                  # Vue 3 + Vite 纯前端 SPA
+│   ├── src/
+│   │   ├── views/            # 页面视图
+│   │   ├── components/       # 组件（layout / chat / ui）
+│   │   ├── composables/      # 组合式函数（含 SSE）
+│   │   ├── stores/           # Pinia 状态
+│   │   ├── api/              # API 客户端
+│   │   └── styles/           # 设计系统
+│   ├── nginx.conf            # 静态托管 + API 反向代理
+│   └── Dockerfile            # 构建为静态文件并用 nginx 托管
 ├── db/init.sql               # 数据库初始化
 ├── docker-compose.yml        # 容器编排
 ├── .env.example              # 环境变量模板

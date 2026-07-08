@@ -9,7 +9,7 @@ export function useSSE() {
     url: string,
     body: Record<string, unknown>,
     handlers: {
-      onThinking?: (thought: string) => void
+      onThinking?: (data: any) => void
       onToolCall?: (data: any) => void
       onChunk?: (text: string) => void
       onDone?: (data: any) => void
@@ -51,7 +51,8 @@ export function useSSE() {
                 const data = JSON.parse(dataStr)
                 switch (currentEvent) {
                   case 'thinking':
-                    handlers.onThinking?.(data.thought || '')
+                    // Agent 模式下 data 是整个 thought 对象
+                    handlers.onThinking?.(data)
                     break
                   case 'tool_call':
                     handlers.onToolCall?.(data)
@@ -61,6 +62,9 @@ export function useSSE() {
                     break
                   case 'done':
                     handlers.onDone?.(data)
+                    break
+                  case 'error':
+                    handlers.onError?.(new Error(data.error || '未知错误'))
                     break
                 }
               } catch {

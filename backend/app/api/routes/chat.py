@@ -1,8 +1,8 @@
-"""聊天 API（SSE 流式输出）"""
+"""聊天 API（SSE 流式输出）— Phase 2：支持 Agent 模式"""
 import json
 import logging
 import time
-from typing import AsyncGenerator, Optional
+from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,7 +15,7 @@ from app.core.rag.retriever import ChromaRetriever
 from app.db.vector_store import VectorStoreManager
 from app.db.models.knowledge import KnowledgeBase
 from app.db.models.message import MessageRole
-from app.schemas.chat import ChatRequest
+from app.schemas.chat import ChatRequest, AgentConfigSchema
 from app.services.conversation_service import ConversationService
 from app.config.settings import settings
 from sqlalchemy import select
@@ -64,7 +64,7 @@ async def chat_completions(
     db: AsyncSession = Depends(get_db),
     vector_store: VectorStoreManager = Depends(get_vector_store),
 ):
-    """SSE 流式聊天接口"""
+    """SSE 流式聊天接口（支持 RAG 模式和 Agent 模式）"""
     conv_service = ConversationService(db)
 
     # 1. 获取或创建对话
@@ -74,10 +74,11 @@ async def chat_completions(
         if not conv:
             raise HTTPException(status_code=404, detail="对话不存在")
     else:
+        agent_config_dict = request.agent_config.model_dump() if request.agent_config else None
         conv = await conv_service.create(
             title=request.message[:50] + ("..." if len(request.message) > 50 else ""),
             kb_id=request.kb_id,
-            agent_config=request.agent_config,
+            agent_config=agent_config_dict,
         )
         conversation_id = conv.id
 
@@ -101,9 +102,122 @@ async def chat_completions(
         if kb:
             collection_name = kb.chroma_collection
 
-    # 5. 创建 Pipeline 并执行
-    pipeline = _create_pipeline(db, vector_store)
+    # 5. 判断是否启用 Agent 模式
+    agent_config = request.agent_config
+    use_agent = agent_config is not None and agent_config.enabled
 
+    if use_agent:
+        return await _handle_agent_mode(
+            request, conversation_id, collection_name, history, conv_service
+        )
+    else:
+        return await _handle_rag_mode(
+            request, conversation_id, collection_name, db, vector_store, conv_service
+        )
+
+
+async def _handle_agent_mode(
+    request: ChatRequest,
+    conversation_id: str,
+    collection_name: Optional[str],
+    history: list,
+    conv_service: ConversationService,
+):
+    """Agent 模式处理（Phase 2）"""
+    from app.core.agent import run_agent_stream
+
+    agent_cfg = request.agent_config
+
+    async def event_generator():
+        start_time = time.time()
+        full_content = ""
+        citations = []
+        agent_trace = []
+
+        try:
+            # 转换历史消息格式
+            history_messages = []
+            for msg in history:
+                history_messages.append({
+                    "role": msg['role'],
+                    "content": msg['content']or "",
+                })
+
+            # 运行 Agent 工作流
+            async for event in run_agent_stream(
+                question=request.message,
+                kb_id=request.kb_id,
+                collection_name=collection_name,
+                messages=history_messages,
+                model=request.model,
+                temperature=request.temperature,
+                max_retries=agent_cfg.max_retries if agent_cfg else 2,
+                enable_web_search=agent_cfg.enable_web_search if agent_cfg else False,
+            ):
+                event_type = event.get("event", "")
+
+                if event_type == "thinking":
+                    # 收集 agent_thoughts
+                    data = json.loads(event["data"])
+                    agent_trace.append(data)
+
+                elif event_type == "tool_call":
+                    pass  # tool_call 信息已在 thinking 中包含
+
+                elif event_type == "chunk":
+                    data = json.loads(event["data"])
+                    full_content += data.get("text", "")
+
+                elif event_type == "done":
+                    data = json.loads(event["data"])
+                    citations = data.get("citations", [])
+                    if not full_content:
+                        full_content = data.get("generation", "")
+
+                yield event
+
+            # 如果 done 事件中没有 generation，以 chunk 形式补充
+            if not full_content:
+                logger.warning("Agent didn't produce any content")
+
+        except Exception as e:
+            logger.error(f"Agent chat error: {e}", exc_info=True)
+            yield {
+                "event": "error",
+                "data": json.dumps({"error": f"Agent 处理请求时出错：{str(e)}"}),
+            }
+            return
+
+        # --- 保存 assistant 消息 ---
+        latency_ms = int((time.time() - start_time) * 1000)
+        tokens_input = len(request.message) // 4
+        tokens_output = len(full_content) // 4
+
+        await conv_service.add_message(
+            conversation_id=conversation_id,
+            role=MessageRole.assistant,
+            content=full_content,
+            citations=citations,
+            agent_trace=agent_trace,
+            tokens_input=tokens_input,
+            tokens_output=tokens_output,
+            latency_ms=latency_ms,
+            model_name=request.model,
+        )
+
+    return EventSourceResponse(event_generator())
+
+
+async def _handle_rag_mode(
+    request: ChatRequest,
+    conversation_id: str,
+    collection_name: Optional[str],
+    db: AsyncSession,
+    vector_store: VectorStoreManager,
+    conv_service: ConversationService,
+):
+    """RAG 模式处理（Phase 1 保留）"""
+    pipeline = _create_pipeline(db, vector_store)
 
     async def event_generator():
         start_time = time.time()
@@ -172,7 +286,6 @@ async def chat_completions(
                         tokens_output += 1
                         yield {"event": "chunk", "data": json.dumps({"text": delta.content})}
             else:
-                # 无 LLM 时返回检索结果
                 if context:
                     full_content = f"检索到以下相关信息：\n\n{context[:1000]}"
                 else:
@@ -190,7 +303,6 @@ async def chat_completions(
         # --- 完成事件 ---
         latency_ms = int((time.time() - start_time) * 1000)
 
-        # 保存 assistant 消息
         await conv_service.add_message(
             conversation_id=conversation_id,
             role=MessageRole.assistant,
