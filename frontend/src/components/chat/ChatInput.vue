@@ -53,16 +53,16 @@ function send() {
   display: flex;
   align-items: flex-end;
   gap: 10px;
-  background: var(--surface);
+  background: var(--surface-2);
   border: 1px solid var(--border-strong);
-  border-radius: 16px;
-  padding: 8px 8px 8px 14px;
-  box-shadow: var(--shadow-md);
+  border-radius: 26px;
+  padding: 8px 8px 8px 16px;
+  box-shadow: var(--shadow-sm);
   transition: border-color 0.15s, box-shadow 0.15s;
 }
 .chat-input:focus-within {
-  border-color: var(--primary);
-  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.14), var(--shadow-md);
+  border-color: var(--text-3);
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.06);
 }
 .ci-textarea {
   flex: 1;
@@ -81,19 +81,21 @@ function send() {
   opacity: 0.6;
 }
 .ci-send {
-  width: 40px;
-  height: 40px;
-  border-radius: 12px;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
   border: none;
-  background: var(--primary-grad);
-  color: #fff;
+  background: var(--solid-bg);
+  color: var(--solid-fg);
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  box-shadow: var(--shadow-glow);
-  transition: filter 0.15s, transform 0.1s;
+  transition: opacity 0.15s, transform 0.1s;
+}
+.ci-send:hover:not(:disabled) {
+  opacity: 0.85;
 }
 .ci-send:hover:not(:disabled) {
   filter: brightness(1.07);

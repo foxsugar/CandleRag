@@ -58,8 +58,8 @@ const feedback = ref<any>(null)
 const avgRating = computed(() => (feedback.value?.average_rating ?? 0) || 0)
 
 const stats = computed(() => [
-  { label: '对话总数', value: overview.value?.total_conversations || 0, icon: 'chat', color: '#6366f1', bg: 'rgba(99,102,241,0.12)' },
-  { label: '消息总数', value: overview.value?.total_messages || 0, icon: 'sparkles', color: '#a855f7', bg: 'rgba(168,85,247,0.12)' },
+  { label: '对话总数', value: overview.value?.total_conversations || 0, icon: 'chat', color: '#6b6b76', bg: 'rgba(107,107,118,0.12)' },
+  { label: '消息总数', value: overview.value?.total_messages || 0, icon: 'edit', color: '#10a37f', bg: 'rgba(16,163,127,0.1)' },
   { label: '知识库', value: overview.value?.total_knowledge_bases || 0, icon: 'knowledge', color: '#10b981', bg: 'rgba(16,185,129,0.12)' },
   { label: '文档总数', value: overview.value?.total_documents || 0, icon: 'doc', color: '#f59e0b', bg: 'rgba(245,158,11,0.14)' },
   { label: 'Token 消耗', value: overview.value?.total_tokens || 0, icon: 'agent', color: '#3b82f6', bg: 'rgba(59,130,246,0.12)' },
@@ -90,7 +90,7 @@ const trendOption = computed(() => ({
       type: 'line',
       smooth: true,
       data: daily.value.map((d) => d.conversations),
-      itemStyle: { color: '#6366f1' },
+      itemStyle: { color: '#10a37f' },
       areaStyle: { color: 'rgba(99,102,241,0.14)' },
       showSymbol: false,
     },
@@ -99,7 +99,7 @@ const trendOption = computed(() => ({
       type: 'line',
       smooth: true,
       data: daily.value.map((d) => d.messages),
-      itemStyle: { color: '#a855f7' },
+      itemStyle: { color: '#6b6b76' },
       areaStyle: { color: 'rgba(168,85,247,0.12)' },
       showSymbol: false,
     },
@@ -127,7 +127,7 @@ const modelOption = computed(() => ({
       data: models.value.map((m, i) => ({
         name: m.model,
         value: m.count,
-        itemStyle: { color: ['#6366f1', '#a855f7', '#10b981', '#f59e0b', '#3b82f6', '#ef4444'][i % 6] },
+        itemStyle: { color: ['#353740', '#10a37f', '#6b6b76', '#f59e0b', '#3b82f6', '#ef4444'][i % 6] },
       })),
     },
   ],
@@ -153,7 +153,7 @@ const ratingOption = computed(() => {
         barWidth: '46%',
         itemStyle: {
           borderRadius: [6, 6, 0, 0],
-          color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: '#a855f7' }, { offset: 1, color: '#6366f1' }] },
+          color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: '#10a37f' }, { offset: 1, color: '#353740' }] },
         },
       },
     ],

@@ -1,5 +1,5 @@
 <template>
-  <header class="topbar glass">
+  <header class="topbar">
     <button class="btn btn-icon btn-ghost topbar-menu" @click="$emit('toggle')">
       <AppIcon name="menu" />
     </button>
@@ -87,6 +87,7 @@ onUnmounted(() => document.removeEventListener('click', onDocClick))
   gap: 12px;
   padding: 0 18px;
   border-bottom: 1px solid var(--border);
+  background: var(--surface);
   position: sticky;
   top: 0;
   z-index: 20;
@@ -122,8 +123,8 @@ onUnmounted(() => document.removeEventListener('click', onDocClick))
   width: 30px;
   height: 30px;
   border-radius: 50%;
-  background: var(--primary-grad);
-  color: #fff;
+  background: var(--solid-bg);
+  color: var(--solid-fg);
   display: flex;
   align-items: center;
   justify-content: center;

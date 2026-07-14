@@ -2,7 +2,37 @@
 import logging
 from typing import List, Optional
 
+from langchain_core.messages import BaseMessage
+
 logger = logging.getLogger(__name__)
+
+
+def _normalize_message(msg) -> tuple:
+    """将 dict 或 LangChain BaseMessage 统一为 (role, content) 元组。
+
+    - dict 形式: {"role": "user"|"assistant", "content": "..."}
+    - LangChain BaseMessage: HumanMessage/AIMessage 等，含 .type 与 .content 属性
+    """
+    # LangChain BaseMessage（非 dict，带有 .content 属性）
+    if isinstance(msg, BaseMessage):
+        msg_type = getattr(msg, "type", "")
+        role = "user" if msg_type in ("human", "user") else "assistant"
+        content = msg.content
+        # 多模态 content 可能是 list，提取文本部分
+        if isinstance(content, list):
+            parts = []
+            for part in content:
+                if isinstance(part, dict):
+                    parts.append(part.get("text", ""))
+                else:
+                    parts.append(str(part))
+            content = " ".join(p for p in parts if p)
+        return role, content
+
+    # dict 形式
+    role = msg.get("role", "")
+    content = msg.get("content", "")
+    return role, content
 
 
 # ── 基础上下文构建 ──────────────────────────────────────────────
@@ -251,18 +281,19 @@ def compress_history(
     return result
 
 
-def _format_history(history: List[dict]) -> str:
-    """格式化历史消息为文本"""
+def _format_history(history: List) -> str:
+    """格式化历史消息为文本（兼容 dict 与 LangChain BaseMessage）"""
     lines = []
     for msg in history:
-        role = "用户" if msg.get("role") in ("user", "human") else "助手"
-        content = (msg.get("content", "") or "")[:1000]  # 单条消息截断
+        role, content = _normalize_message(msg)
+        role_label = "用户" if role in ("user", "human") else "助手"
+        content = (content or "")[:1000]  # 单条消息截断
         if content:
-            lines.append(f"{role}: {content}")
+            lines.append(f"{role_label}: {content}")
     return "\n".join(lines)
 
 
-def _summarize_early_history(early_msgs: List[dict]) -> str:
+def _summarize_early_history(early_msgs: List) -> str:
     """对早期对话历史做摘要"""
     if not early_msgs:
         return ""
@@ -270,8 +301,9 @@ def _summarize_early_history(early_msgs: List[dict]) -> str:
     # 提取关键信息：用户的问题主题
     topics = set()
     for msg in early_msgs:
-        if msg.get("role") in ("user", "human"):
-            content = (msg.get("content", "") or "")[:200]
+        role, content = _normalize_message(msg)
+        if role in ("user", "human"):
+            content = (content or "")[:200]
             if content:
                 # 提取第一句或前 50 字符作为主题
                 topic = content.split("。")[0][:80]

@@ -18,13 +18,13 @@ const routes = [
     path: '/chat',
     name: 'chat',
     component: () => import('@/views/ChatView.vue'),
-    meta: { title: '智能对话' },
+    meta: { title: '对话' },
   },
   {
     path: '/chat/:id',
     name: 'chat-detail',
     component: () => import('@/views/ChatView.vue'),
-    meta: { title: '智能对话' },
+    meta: { title: '对话' },
   },
   {
     path: '/knowledge',
@@ -45,10 +45,16 @@ const routes = [
     meta: { title: '数据分析' },
   },
   {
+    path: '/evaluation',
+    name: 'evaluation',
+    component: () => import('@/views/EvaluationView.vue'),
+    meta: { title: 'RAG 评测' },
+  },
+  {
     path: '/agent',
     name: 'agent',
     component: () => import('@/views/AgentView.vue'),
-    meta: { title: 'Agent 管理' },
+    meta: { title: '智能体' },
   },
   {
     path: '/settings',
@@ -66,7 +72,7 @@ const router = createRouter({
 })
 
 router.afterEach((to) => {
-  if (to.meta.title) document.title = `${to.meta.title} · RAG + Agent`
+  if (to.meta.title) document.title = `${to.meta.title} · 知识助手`
 })
 
 export default router

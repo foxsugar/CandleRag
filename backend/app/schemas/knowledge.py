@@ -12,7 +12,7 @@ class ChunkStrategy(BaseModel):
 class KnowledgeCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=200)
     description: Optional[str] = None
-    embedding_model: str = "BAAI/bge-large-zh-v1.5"
+    embedding_model: str = "bge-m3"
     chunk_strategy: Optional[ChunkStrategy] = None
 
 

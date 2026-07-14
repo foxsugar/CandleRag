@@ -11,7 +11,7 @@ class KnowledgeBase(Base, UUIDMixin, TimestampMixin):
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     embedding_model: Mapped[str] = mapped_column(
-        String(100), nullable=False, default="BAAI/bge-large-zh-v1.5"
+        String(100), nullable=False, default="bge-m3"
     )
     chunk_strategy: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     chroma_collection: Mapped[str] = mapped_column(String(200), nullable=False)

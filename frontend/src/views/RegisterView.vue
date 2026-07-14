@@ -3,18 +3,17 @@
     <div class="auth-aside">
       <div class="aside-inner">
         <div class="aside-brand">
-          <div class="brand-logo"><AppIcon name="sparkles" :size="22" /></div>
-          <span>RAG<b>·</b>Agent</span>
+          <div class="brand-logo"><AppIcon name="logo" :size="22" /></div>
+          <span>知识助手</span>
         </div>
-        <h1>加入我们<br />开启智能问答</h1>
-        <p>立即创建账号，构建属于你的企业级知识助手。</p>
+        <h1>加入我们<br />开启知识问答</h1>
+        <p>创建账号，即可构建属于你的企业级知识库与问答助手。</p>
         <ul class="aside-feats">
           <li><AppIcon name="check" :size="15" /> 免费创建知识库</li>
           <li><AppIcon name="check" :size="15" /> 上传文档自动向量化</li>
           <li><AppIcon name="check" :size="15" /> 可视化数据分析面板</li>
         </ul>
       </div>
-      <div class="aside-glow" />
     </div>
 
     <div class="auth-form-wrap">
@@ -108,7 +107,7 @@ async function submit() {
 }
 .auth-aside {
   flex: 1;
-  background: linear-gradient(150deg, #1b2138 0%, #2a1f47 55%, #3b2566 100%);
+  background: #0d0d0d;
   position: relative;
   overflow: hidden;
   display: flex;
@@ -129,18 +128,15 @@ async function submit() {
   font-weight: 700;
   margin-bottom: 48px;
 }
-.aside-brand b {
-  color: #a855f7;
-}
 .brand-logo {
   width: 40px;
   height: 40px;
   border-radius: 12px;
-  background: linear-gradient(135deg, #6366f1, #a855f7);
+  background: #ffffff;
+  color: #0d0d0d;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 8px 22px rgba(99, 102, 241, 0.5);
 }
 .aside-inner h1 {
   font-size: 36px;
@@ -169,17 +165,7 @@ async function submit() {
   font-size: 14px;
 }
 .aside-feats :deep(.app-icon) {
-  color: #a855f7;
-}
-.aside-glow {
-  position: absolute;
-  width: 480px;
-  height: 480px;
-  right: -120px;
-  bottom: -160px;
-  border-radius: 50%;
-  background: radial-gradient(circle, rgba(99, 102, 241, 0.4), transparent 70%);
-  filter: blur(30px);
+  color: rgba(255, 255, 255, 0.85);
 }
 .auth-form-wrap {
   width: 480px;

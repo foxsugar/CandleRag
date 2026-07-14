@@ -63,7 +63,7 @@
 
       <!-- 关于 -->
       <section class="card sect">
-        <h3 class="sect-title"><AppIcon name="sparkles" :size="16" /> 关于</h3>
+        <h3 class="sect-title"><AppIcon name="info" :size="16" /> 关于</h3>
         <div class="about-row"><span>系统名称</span><b>RAG + Agent 智能问答系统</b></div>
         <div class="about-row"><span>前端架构</span><b>Vue 3 · Vite（纯前端 SPA）</b></div>
         <div class="about-row"><span>后端</span><b>FastAPI · LangGraph</b></div>
@@ -177,8 +177,8 @@ onMounted(() => {
   width: 48px;
   height: 48px;
   border-radius: 14px;
-  background: var(--primary-grad);
-  color: #fff;
+  background: var(--solid-bg);
+  color: var(--solid-fg);
   font-weight: 700;
   font-size: 20px;
   display: flex;
@@ -240,10 +240,10 @@ onMounted(() => {
   border: 1px solid var(--border-strong);
 }
 .preset-light {
-  background: linear-gradient(135deg, #fff, #eef1f8);
+  background: #ffffff;
 }
 .preset-dark {
-  background: linear-gradient(135deg, #1b2138, #3b2566);
+  background: #171717;
 }
 .about-row {
   display: flex;

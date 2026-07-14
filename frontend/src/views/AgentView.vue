@@ -95,7 +95,7 @@
       <div class="form-2col">
         <div>
           <label class="field-label" style="margin-top: 14px">模型</label>
-          <input v-model="form.model_name" class="input" placeholder="openai/deepseek-r1" />
+          <input v-model="form.model_name" class="input" placeholder="openai/deepseek-v3" />
         </div>
         <div>
           <label class="field-label" style="margin-top: 14px">温度</label>
@@ -169,7 +169,7 @@ const showForm = ref(false)
 const editing = ref<string | null>(null)
 const saving = ref(false)
 const form = ref({
-  name: '', description: '', model_name: 'openai/deepseek-r1',
+  name: '', description: '', model_name: 'openai/deepseek-v3',
   temperature: 0.7, max_retries: 2, tools: 'retriever', system_prompt: '',
 })
 
@@ -204,7 +204,7 @@ async function loadTraces() {
 
 function openCreate() {
   editing.value = null
-  form.value = { name: '', description: '', model_name: 'openai/deepseek-r1', temperature: 0.7, max_retries: 2, tools: 'retriever', system_prompt: '' }
+  form.value = { name: '', description: '', model_name: 'openai/deepseek-v3', temperature: 0.7, max_retries: 2, tools: 'retriever', system_prompt: '' }
   showForm.value = true
 }
 function openEdit(c: AgentConfig) {
@@ -443,7 +443,7 @@ onMounted(() => {
   height: 22px;
   border-radius: 50%;
   background: var(--primary-grad);
-  color: #fff;
+  color: var(--solid-fg);
   font-size: 12px;
   font-weight: 700;
   display: flex;

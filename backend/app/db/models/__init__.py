@@ -7,6 +7,20 @@ from app.db.models.message import Message
 from app.db.models.agent_config import AgentConfig
 from app.db.models.user import User
 from app.db.models.feedback import MessageFeedback, KnowledgeAnnotation
+from app.db.models.evaluation import (
+    EvaluationDataset,
+    EvaluationCase,
+    EvaluationRun,
+    EvaluationResult,
+    RunStatus,
+)
+from app.db.models.ab_test import (
+    ABExperiment,
+    ABVariant,
+    ABAssignment,
+    ABEvent,
+    ExperimentStatus,
+)
 
 __all__ = [
     "Base",
@@ -19,4 +33,14 @@ __all__ = [
     "User",
     "MessageFeedback",
     "KnowledgeAnnotation",
+    "EvaluationDataset",
+    "EvaluationCase",
+    "EvaluationRun",
+    "EvaluationResult",
+    "RunStatus",
+    "ABExperiment",
+    "ABVariant",
+    "ABAssignment",
+    "ABEvent",
+    "ExperimentStatus",
 ]

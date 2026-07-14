@@ -37,6 +37,26 @@ class LangFuseTracer:
             )
             self._enabled = True
             logger.info(f"LangFuse initialized: host={settings.LANGFUSE_HOST}")
+            # 启用 LiteLLM 原生 langfuse 回调（全局），自动记录每次 completion 的真实 token/延迟。
+            # 注意：不能把 LangChain 的 CallbackHandler 传给 litellm 的 callbacks= 参数，
+            # 否则构造请求时会因无法 JSON 序列化而崩溃（LangchainCallbackHandler is not JSON serializable）。
+            try:
+                import os
+                import litellm
+
+                # 强制赋值（而非 setdefault），确保 litellm 原生 langfuse 客户端
+                # 一定使用配置里的正确 host/key，避免 shell 残留的旧环境变量导致
+                # 数据发往错误区域（如默认 EU 的 cloud.langfuse.com）。
+                os.environ["LANGFUSE_PUBLIC_KEY"] = pk
+                os.environ["LANGFUSE_SECRET_KEY"] = sk
+                os.environ["LANGFUSE_HOST"] = settings.LANGFUSE_HOST
+                if "langfuse" not in litellm.success_callback:
+                    litellm.success_callback.append("langfuse")
+                if "langfuse" not in litellm.failure_callback:
+                    litellm.failure_callback.append("langfuse")
+                logger.info("LiteLLM native LangFuse callbacks enabled")
+            except Exception as e:
+                logger.warning(f"Failed to enable LiteLLM langfuse callbacks: {e}")
         except ImportError:
             logger.warning("langfuse package not installed, tracing disabled")
         except Exception as e:
@@ -123,15 +143,13 @@ class LangFuseTracer:
 # ── LiteLLM 回调集成 ──────────────────────────────────────────
 
 def get_litellm_callbacks():
-    """获取 LiteLLM 可用的 LangFuse 回调
+    """返回 LiteLLM 调用时附加的回调列表。
 
-    如果 LangFuse 已配置，返回回调列表；否则返回空列表。
-    这些回调可传递给 litellm.completion() 的 callbacks 参数。
+    当前 LangFuse 追踪通过 litellm 原生回调（在 LangFuseTracer 初始化时全局注册）
+    实现，无需在每次调用时传入 handler，因此这里返回空列表。
+    早期版本曾把 LangChain 的 CallbackHandler 传给 litellm 的 callbacks= 参数，
+    会因无法 JSON 序列化而崩溃，故改为原生集成。
     """
-    tracer = get_tracer()
-    handler = tracer.get_handler()
-    if handler:
-        return [handler]
     return []
 
 

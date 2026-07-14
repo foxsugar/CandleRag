@@ -11,6 +11,7 @@ from app.core.rag.context_builder import (
 from app.core.rag.query_rewriter import rewrite_query
 from app.core.rag.ocr_processor import OCRProcessor, get_ocr_processor
 from app.core.rag.langfuse_tracing import LangFuseTracer, get_tracer, get_litellm_callbacks
+from app.core.rag.adaptive import classify_query, select_strategy
 
 __all__ = [
     "RAGPipeline",
@@ -28,4 +29,6 @@ __all__ = [
     "LangFuseTracer",
     "get_tracer",
     "get_litellm_callbacks",
+    "classify_query",
+    "select_strategy",
 ]

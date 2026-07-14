@@ -4,7 +4,7 @@ import os
 from typing import List
 from uuid import uuid4
 
-from celery import shared_task
+from app.tasks.celery_app import celery_app
 
 from app.db.session import async_session
 from app.db.vector_store import get_vector_store
@@ -133,7 +133,7 @@ def get_supported_extensions_description() -> str:
 
 # ── Celery 任务 ─────────────────────────────────────────────────
 
-@shared_task(
+@celery_app.task(
     bind=True,
     max_retries=3,
     default_retry_delay=5,

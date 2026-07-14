@@ -1052,12 +1052,52 @@ docker compose down -v                  # 同时删除数据卷（谨慎）
 
 ### Phase 5：高级演进
 
-- [ ] GraphRAG 知识图谱增强
-- [ ] Multi-Agent 协作（Supervisor + Specialist）
-- [ ] Adaptive RAG（动态策略选择）
-- [ ] 向量库迁移评估（Chroma → Milvus）
-- [ ] A/B 测试框架
-- [ ] 模型微调闭环
+- [x] GraphRAG 知识图谱增强
+- [x] Multi-Agent 协作（Supervisor + Specialist）
+- [x] Adaptive RAG（动态策略选择）
+- [x] A/B 测试框架
+
+[//]: # (- [ ] 向量库迁移评估（Chroma → Milvus）)
+[//]: # (- [ ] 模型微调闭环)
+
+#### Phase 5.1 GraphRAG 知识图谱增强
+
+- 从文档分片中抽取实体与关系，构建以实体为节点、关系为边的有向知识图谱（networkx，按知识库存 JSON 文件持久化）。
+- 图增强检索：向量检索 + 实体图多跳遍历召回相关分片，提升跨文档关联问答能力。
+- 接口：
+  - `POST /api/v1/graphrag/{kb_id}/build` 构建图谱（异步 Celery 任务）
+  - `GET  /api/v1/graphrag/{kb_id}/stats` 图谱统计
+  - `POST /api/v1/graphrag/{kb_id}/query` 图增强检索
+  - `DELETE /api/v1/graphrag/{kb_id}` 删除图谱
+- Agent 检索节点在图谱存在时自动启用图增强。
+
+#### Phase 5.2 Multi-Agent 协作（Supervisor + Specialist）
+
+- Supervisor 根据问题规划所需 Specialist：retrieval（知识库检索）、web（外部知识）、analysis（深度分析）。
+- 各 Specialist 依次执行后由 Synthesizer 综合生成最终答案（LangGraph 编排）。
+- 通过 Chat 接口 `strategy: "multi_agent"` 或 Adaptive 自动选择触发。
+
+#### Phase 5.3 Adaptive RAG（动态策略选择）
+
+- 由 LLM 对查询做复杂度/需求分类，结合知识库可用性、图谱是否存在，动态选择策略：
+  `direct | naive | agent | graph | multi_agent | web`。
+- 请求可显式指定 `strategy` 覆盖自动选择。
+- Chat 接口默认开启（`ADAPTIVE_ENABLED=true`）。
+
+#### Phase 5.4 A/B 测试框架
+
+- 实验（Experiment）+ 变体（Variant）模型，支持流量分配与稳定哈希分配（同用户恒定命中同变体）。
+- Chat 接口在实验激活时按变体配置覆盖 `model / temperature / strategy`，并自动上报回答事件。
+- 接口：
+  - `POST /api/v1/ab/experiments` 创建实验（含变体）
+  - `GET  /api/v1/ab/experiments` 列表
+  - `GET  /api/v1/ab/experiments/{id}` 详情
+  - `PUT  /api/v1/ab/experiments/{id}` 更新（含状态）
+  - `DELETE /api/v1/ab/experiments/{id}` 删除
+  - `POST /api/v1/ab/experiments/{id}/variants` 添加变体
+  - `DELETE /api/v1/ab/experiments/{id}/variants/{vid}` 删除变体
+  - `POST /api/v1/ab/events` 上报事件
+  - `GET  /api/v1/ab/experiments/{id}/results` 结果聚合（延迟/Token/评分/反馈）
 
 ---
 

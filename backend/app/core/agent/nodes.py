@@ -6,7 +6,7 @@ from typing import Any, Optional
 
 from app.config.settings import settings
 from app.core.agent.state import AgentState
-from app.core.rag.langfuse_tracing import get_tracer, get_litellm_callbacks
+from app.core.rag.langfuse_tracing import get_litellm_callbacks
 from app.core.rag.context_builder import compress_context_sliding_window, compress_history
 
 logger = logging.getLogger(__name__)
@@ -92,11 +92,8 @@ async def _call_llm(
     trace_name: str = "llm_call",
     trace_metadata: Optional[dict] = None,
 ) -> str:
-    """调用 LiteLLM 异步接口（Phase 3：集成 LangFuse 追踪）"""
+    """调用 LiteLLM 异步接口（LangFuse 通过 litellm 原生回调全局追踪）"""
     from litellm import acompletion
-
-    tracer = get_tracer()
-    start = time.time()
 
     kwargs = {
         "model": model or settings.DEFAULT_MODEL,
@@ -117,20 +114,7 @@ async def _call_llm(
     response = await acompletion(**kwargs)
     content = response.choices[0].message.content or ""
 
-    # Phase 3: LangFuse 手动追踪
-    elapsed = int((time.time() - start) * 1000)
-    tokens_input = sum(len(m.get("content", "") or "") for m in messages) // 4
-    tokens_output = len(content) // 4
-    tracer.trace_llm_call(
-        model=model or settings.DEFAULT_MODEL,
-        messages=messages,
-        response=content,
-        tokens_input=tokens_input,
-        tokens_output=tokens_output,
-        latency_ms=elapsed,
-        metadata={"trace_name": trace_name, **(trace_metadata or {})},
-    )
-
+    # LangFuse 追踪已由 litellm 原生回调全局记录（含真实 token / 延迟），此处无需手动记录
     return content
 
 
@@ -268,18 +252,57 @@ async def retriever_node(state: AgentState) -> dict:
         import asyncio
         embedding = await asyncio.to_thread(embedding_fn.embed_query, query)
         k = 15  # 检索更多文档以备重排序
-        results = await asyncio.to_thread(
-            vector_store.similarity_search,
-            collection_name=collection_name,
-            query_embedding=embedding,
-            k=k,
-        )
 
-        # Phase 3: 使用 Cross-Encoder 重排序
+        # Phase 5: GraphRAG 图增强检索（图谱存在时启用，否则纯向量）
+        use_graph = (
+            settings.GRAPHRAG_ENABLED
+            and settings.CHROMA_USE_HTTP is not False  # 任意
+        )
+        graph_aug = False
+        if settings.GRAPHRAG_ENABLED:
+            try:
+                from app.core.graphrag.store import get_graph_store
+                if get_graph_store().exists(collection_name):
+                    use_graph = True
+            except Exception:
+                use_graph = False
+
+        if use_graph:
+            try:
+                from app.core.graphrag.retriever import graph_augmented_search
+                async def _vs(q, n):
+                    return await asyncio.to_thread(
+                        vector_store.similarity_search,
+                        collection_name=collection_name,
+                        query_embedding=embedding,
+                        k=n,
+                    )
+                results = await graph_augmented_search(
+                    collection_name, query, _vs, k=k, model=settings.DEFAULT_MODEL
+                )
+                graph_aug = True
+                logger.info(f"Agent retriever: GraphRAG 增强召回 {len(results)} 篇")
+            except Exception as e:
+                logger.warning(f"Agent GraphRAG 增强失败，回退向量检索: {e}")
+                results = await asyncio.to_thread(
+                    vector_store.similarity_search,
+                    collection_name=collection_name,
+                    query_embedding=embedding,
+                    k=k,
+                )
+        else:
+            results = await asyncio.to_thread(
+                vector_store.similarity_search,
+                collection_name=collection_name,
+                query_embedding=embedding,
+                k=k,
+            )
+
+        # Phase 3: 重排序（百炼 API 或本地 CrossEncoder，由 RERANKER_TYPE 决定）
         if results and settings.RERANKER_ENABLED:
             try:
                 from app.core.rag.reranker import get_reranker
-                reranker = get_reranker(model_name=settings.RERANKER_MODEL)
+                reranker = get_reranker()
                 results = reranker.rerank(query, results, top_k=settings.RERANKER_TOP_K)
                 logger.info(f"Reranked {len(results)} results in agent retriever")
             except Exception as e:
@@ -287,8 +310,10 @@ async def retriever_node(state: AgentState) -> dict:
 
         thought = {
             "step": "Retriever",
-            "thought": f"从知识库「{collection_name}」检索相关文档" + ("（已重排序）" if settings.RERANKER_ENABLED else ""),
-            "action": "向量检索" + (" + 重排序" if settings.RERANKER_ENABLED else ""),
+            "thought": f"从知识库「{collection_name}」检索相关文档"
+                      + ("（GraphRAG 图增强）" if graph_aug else "")
+                      + ("（已重排序）" if settings.RERANKER_ENABLED else ""),
+            "action": "向量检索" + (" + 图谱增强" if graph_aug else "") + (" + 重排序" if settings.RERANKER_ENABLED else ""),
             "action_input": query,
             "action_output": f"检索到 {len(results)} 篇相关文档",
         }

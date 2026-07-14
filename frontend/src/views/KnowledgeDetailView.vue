@@ -98,6 +98,8 @@ const loading = ref(true)
 const dragOver = ref(false)
 const fileInput = ref<HTMLInputElement | null>(null)
 let pollTimer: number | null = null
+let pollCount = 0
+const MAX_POLL_COUNT = 120 // 最多轮询 120 次 × 3秒 = 6 分钟
 
 const statusMap: Record<DocStatus, { text: string; cls: string }> = {
   pending: { text: '等待中', cls: 'badge-warning' },
@@ -135,7 +137,14 @@ async function loadDocs() {
 
 function startPolling() {
   stopPolling()
+  pollCount = 0
   pollTimer = window.setInterval(async () => {
+    pollCount++
+    if (pollCount >= MAX_POLL_COUNT) {
+      console.warn(`[KnowledgeDetail] 轮询已达上限 (${MAX_POLL_COUNT} 次)，文档可能处理异常，请手动刷新`)
+      stopPolling()
+      return
+    }
     if (docs.value.some((d) => d.status === 'processing' || d.status === 'pending')) {
       await loadDocs()
     } else {
@@ -148,6 +157,7 @@ function stopPolling() {
     clearInterval(pollTimer)
     pollTimer = null
   }
+  pollCount = 0
 }
 
 async function uploadFiles(files: FileList | File[]) {

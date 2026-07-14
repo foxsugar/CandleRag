@@ -54,7 +54,7 @@
             <div class="agent-pop-row">
               <div>
                 <div class="agent-pop-title">Agent 模式</div>
-                <div class="agent-pop-desc">多步推理 + 文档相关性评估，回答更精准</div>
+                <div class="agent-pop-desc">开启后自动进行多步检索与推理，提升复杂问题的回答质量</div>
               </div>
               <div class="switch" :class="{ on: chatStore.agentMode }" @click="chatStore.toggleAgentMode(!chatStore.agentMode)" />
             </div>
@@ -82,10 +82,8 @@
 
       <div ref="scrollRef" class="msg-scroll">
         <div v-if="!chat.messages.value.length" class="empty-state">
-          <div class="empty-glow" />
-          <div class="empty-logo"><AppIcon name="sparkles" :size="30" /></div>
           <h2>有什么可以帮你的？</h2>
-          <p>基于你的知识库进行检索增强问答，或开启 Agent 模式获得多步推理能力。</p>
+          <p>输入问题开始对话，可关联知识库获取更可靠的回答。</p>
           <div class="empty-suggest">
             <button v-for="q in suggestions" :key="q" class="suggest-chip" @click="quickSend(q)">
               {{ q }}
@@ -107,8 +105,8 @@
             :error="m.error"
           />
           <div v-if="chat.isGenerating.value" class="gen-status">
-            <span class="gen-dot spin"><AppIcon name="agent" :size="13" /></span>
-            AI 正在思考并生成回答…
+            <span class="gen-dot spin" />
+            正在生成回答…
           </div>
         </div>
       </div>
@@ -291,7 +289,7 @@ watch(
   background: var(--surface-hover);
 }
 .conv-item.active {
-  background: var(--primary-grad-soft);
+  background: var(--surface-hover);
 }
 .conv-icon {
   width: 30px;
@@ -301,12 +299,12 @@ watch(
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--primary-600);
+  color: var(--text-2);
   flex-shrink: 0;
 }
 .conv-item.active .conv-icon {
-  background: var(--primary-grad);
-  color: #fff;
+  background: var(--solid-bg);
+  color: var(--solid-fg);
 }
 .conv-meta {
   flex: 1;
@@ -410,8 +408,8 @@ watch(
 }
 .agent-toggle.on {
   border-color: transparent;
-  background: var(--primary-grad-soft);
-  color: var(--primary-600);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 .agent-toggle .chev {
   transition: transform 0.2s;
@@ -476,27 +474,6 @@ watch(
   text-align: center;
   position: relative;
 }
-.empty-glow {
-  position: absolute;
-  width: 320px;
-  height: 320px;
-  border-radius: 50%;
-  background: radial-gradient(circle, rgba(99, 102, 241, 0.18), transparent 70%);
-  filter: blur(20px);
-}
-.empty-logo {
-  width: 64px;
-  height: 64px;
-  border-radius: 18px;
-  background: var(--primary-grad);
-  color: #fff;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: var(--shadow-glow);
-  margin-bottom: 18px;
-  position: relative;
-}
 .empty-state h2 {
   font-size: 22px;
   margin-bottom: 8px;
@@ -523,24 +500,24 @@ watch(
   transition: all 0.15s;
 }
 .suggest-chip:hover {
-  border-color: var(--primary);
-  color: var(--primary-600);
-  background: var(--primary-grad-soft);
+  border-color: var(--text-3);
+  color: var(--text);
+  background: var(--surface-hover);
 }
 .gen-status {
   display: flex;
   align-items: center;
   gap: 8px;
   font-size: 12.5px;
-  color: var(--primary-600);
+  color: var(--text-2);
   padding-left: 49px;
 }
 .gen-dot {
-  width: 18px;
-  height: 18px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--text-2);
+  border-radius: 50%;
 }
 .input-bar {
   padding: 14px 18px 16px;
@@ -555,7 +532,7 @@ watch(
   padding-left: 4px;
 }
 .hint-agent {
-  color: var(--primary-600);
+  color: var(--accent);
   font-weight: 600;
 }
 .drop-enter-active,

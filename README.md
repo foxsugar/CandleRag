@@ -149,7 +149,7 @@ rag_learn/
 | `MYSQL_ROOT_PASSWORD` | MySQL 密码 | `rag_agent_dev` |
 | `LITELLM_API_KEY` | LLM API Key | — |
 | `LITELLM_API_BASE` | LLM API 地址 | `https://api.openai.com/v1` |
-| `EMBEDDING_MODEL` | 嵌入模型 | `BAAI/bge-large-zh-v1.5` |
+| `EMBEDDING_MODEL` | 嵌入模型 | `bge-m3` |
 | `MINIO_ROOT_USER` | MinIO 用户名 | `minioadmin` |
 | `MINIO_ROOT_PASSWORD` | MinIO 密码 | `minioadmin` |
 

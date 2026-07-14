@@ -14,10 +14,15 @@ class ChatRequest(BaseModel):
     conversation_id: Optional[str] = None
     kb_id: Optional[str] = None
     message: str = Field(..., min_length=1, max_length=10000)
-    model: str = "openai/deepseek-r1"
+    model: str = "openai/deepseek-v3"
     temperature: float = 0.7
     stream: bool = True
     agent_config: Optional[AgentConfigSchema] = None
+    # ── Phase 5: 显式策略选择（覆盖 Adaptive 自动选择）──
+    # agent | rag | naive | graph | multi_agent | direct | web
+    strategy: Optional[str] = None
+    # A/B 测试稳定分配键（不传则使用 conversation_id 或匿名随机）
+    ab_bucket_key: Optional[str] = None
 
 
 class Citation(BaseModel):
@@ -72,7 +77,7 @@ class ConversationDetail(ConversationResponse):
 class AgentConfigCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=200)
     description: Optional[str] = None
-    model_name: str = "openai/deepseek-r1"
+    model_name: str = "openai/deepseek-v3"
     temperature: float = Field(default=0.7, ge=0, le=2.0)
     max_retries: int = Field(default=2, ge=0, le=10)
     tools: List[str] = ["retriever"]

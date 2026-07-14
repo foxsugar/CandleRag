@@ -3,18 +3,17 @@
     <div class="auth-aside">
       <div class="aside-inner">
         <div class="aside-brand">
-          <div class="brand-logo"><AppIcon name="sparkles" :size="22" /></div>
-          <span>RAG<b>·</b>Agent</span>
+          <div class="brand-logo"><AppIcon name="logo" :size="22" /></div>
+          <span>知识助手</span>
         </div>
-        <h1>智能问答<br />从此更高效</h1>
-        <p>融合检索增强生成（RAG）与 Agent 编排，让企业知识真正"活"起来。</p>
+        <h1>让知识<br />触手可及</h1>
+        <p>集中管理你的知识库，基于文档进行可靠的问答与检索。</p>
         <ul class="aside-feats">
           <li><AppIcon name="check" :size="15" /> 多知识库统一管理</li>
-          <li><AppIcon name="check" :size="15" /> 流式问答 + 引用溯源</li>
-          <li><AppIcon name="check" :size="15" /> Agent 多步推理与质量评估</li>
+          <li><AppIcon name="check" :size="15" /> 流式问答与引用溯源</li>
+          <li><AppIcon name="check" :size="15" /> 对话与检索质量分析</li>
         </ul>
       </div>
-      <div class="aside-glow" />
     </div>
 
     <div class="auth-form-wrap">
@@ -83,7 +82,7 @@ async function submit() {
 }
 .auth-aside {
   flex: 1;
-  background: linear-gradient(150deg, #1b2138 0%, #2a1f47 55%, #3b2566 100%);
+  background: #0d0d0d;
   position: relative;
   overflow: hidden;
   display: flex;
@@ -104,18 +103,15 @@ async function submit() {
   font-weight: 700;
   margin-bottom: 48px;
 }
-.aside-brand b {
-  color: #a855f7;
-}
 .brand-logo {
   width: 40px;
   height: 40px;
   border-radius: 12px;
-  background: linear-gradient(135deg, #6366f1, #a855f7);
+  background: #ffffff;
+  color: #0d0d0d;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 8px 22px rgba(99, 102, 241, 0.5);
 }
 .aside-inner h1 {
   font-size: 38px;
@@ -144,17 +140,7 @@ async function submit() {
   font-size: 14px;
 }
 .aside-feats :deep(.app-icon) {
-  color: #a855f7;
-}
-.aside-glow {
-  position: absolute;
-  width: 480px;
-  height: 480px;
-  right: -120px;
-  top: -120px;
-  border-radius: 50%;
-  background: radial-gradient(circle, rgba(168, 85, 247, 0.4), transparent 70%);
-  filter: blur(30px);
+  color: rgba(255, 255, 255, 0.85);
 }
 .auth-form-wrap {
   width: 480px;

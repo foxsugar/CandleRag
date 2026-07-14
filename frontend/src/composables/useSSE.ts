@@ -15,6 +15,13 @@ export function useSSE() {
   function connect(url: string, body: Record<string, unknown>, handlers: SSEHandlers): AbortController {
     const controller = new AbortController()
     let currentEvent = ''
+    let finished = false
+
+    const fireDone = (data: any) => {
+      if (finished) return
+      finished = true
+      handlers.onDone?.(data)
+    }
 
     const headers: Record<string, string> = { 'Content-Type': 'application/json' }
     const token = getToken()
@@ -69,7 +76,7 @@ export function useSSE() {
                     handlers.onChunk?.(data.text || '')
                     break
                   case 'done':
-                    handlers.onDone?.(data)
+                    fireDone(data)
                     break
                   case 'error':
                     handlers.onError?.(new Error(data.error || '未知错误'))
@@ -82,6 +89,8 @@ export function useSSE() {
             }
           }
         }
+        // 连接正常关闭但未收到 done 事件：兜底结束，避免前端一直卡在“生成中”
+        fireDone({})
       })
       .catch((error) => {
         if (error.name !== 'AbortError') {

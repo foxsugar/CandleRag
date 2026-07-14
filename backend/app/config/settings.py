@@ -41,7 +41,7 @@ class Settings(BaseSettings):
     # LiteLLM
     LITELLM_API_KEY: str = ""
     LITELLM_API_BASE: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
-    DEFAULT_MODEL: str = "openai/deepseek-r1"
+    DEFAULT_MODEL: str = "openai/deepseek-v3"
 
     # Embedding
     EMBEDDING_MODEL: str = "bge-m3"
@@ -49,6 +49,12 @@ class Settings(BaseSettings):
 
     # Ollama
     OLLAMA_BASE_URL: str = "http://localhost:11434"
+
+    # ── Phase 5: RAG 评测（ragas）──
+    # 评判模型：建议用非推理模型（如 qwen 系列）以降低延迟与成本，
+    # 因为 deepseek-v3 等推理模型的思考链会干扰评分解析。
+    EVAL_LLM_MODEL: str = "openai/qwen-turbo"
+    EVAL_EMBEDDING_MODEL: str = "bge-m3"
 
     # LangFuse
     LANGFUSE_PUBLIC_KEY: str = ""
@@ -58,6 +64,9 @@ class Settings(BaseSettings):
     # Celery
     CELERY_BROKER_URL: str = "redis://localhost:6379/0"
     CELERY_RESULT_BACKEND: str = "redis://localhost:6379/1"
+    # 是否使用 Celery 异步处理文档。若为 False（或运行环境无可用 worker），
+    # 文档将在请求内同步处理，避免任务无人消费而永远停在 pending。
+    CELERY_ENABLED: bool = True
 
     # Agent 配置
     AGENT_MAX_RETRIES: int = 2
@@ -66,9 +75,19 @@ class Settings(BaseSettings):
     AGENT_RECURSION_LIMIT: int = 20
 
     # ── Phase 3: 重排序器配置 ──
-    RERANKER_MODEL: str = "BAAI/bge-reranker-v2-m3"
+    # reranker 后端类型：
+    #   "bailian" -> 调用阿里云百炼（DashScope）重排序 API（默认，无需本地 GPU）
+    #   "local"   -> 本地 sentence-transformers CrossEncoder 模型
+    RERANKER_TYPE: str = "bailian"
+    # 百炼重排序模型名（gte-rerank-v2 / gte-rerank，按账号可用情况选择）
+    RERANKER_MODEL: str = "gte-rerank-v2"
+    # 本地 CrossEncoder 模型名（仅 RERANKER_TYPE=local 时使用）
+    RERANKER_LOCAL_MODEL: str = "BAAI/bge-reranker-v2-m3"
     RERANKER_ENABLED: bool = True
     RERANKER_TOP_K: int = 10
+    # 百炼/DashScope 配置：默认复用 LITELLM_API_KEY（百炼密钥）与网关地址
+    BAILIAN_API_KEY: str = ""   # 为空时回退到 LITELLM_API_KEY
+    BAILIAN_API_BASE: str = "https://dashscope.aliyuncs.com"
 
     # ── Phase 3: 上下文压缩 ──
     CONTEXT_MAX_TOKENS: int = 3000
@@ -98,6 +117,22 @@ class Settings(BaseSettings):
     CACHE_ENABLED: bool = True
     CACHE_TTL_SECONDS: int = 300
     ANALYTICS_CACHE_TTL: int = 60
+
+    # ── Phase 5: GraphRAG 知识图谱 ──
+    GRAPHRAG_ENABLED: bool = True
+    GRAPHRAG_DIR: str = ""   # 留空则使用 CHROMA_PERSIST_DIR/graphrag
+    GRAPHRAG_HOPS: int = 2           # 图遍历最大跳数
+    GRAPHRAG_TOP_K: int = 20         # 图召回最大分片数
+    GRAPHRAG_BATCH_SIZE: int = 3     # 每次抽取合并的分片数
+
+    # ── Phase 5: Adaptive RAG ──
+    ADAPTIVE_ENABLED: bool = True    # 是否启用动态策略选择（Chat 接口默认开启）
+
+    # ── Phase 5: Multi-Agent ──
+    MULTI_AGENT_ENABLED: bool = True
+
+    # ── Phase 5: A/B 测试 ──
+    AB_TEST_ENABLED: bool = True
 
     def get_chroma_settings(self) -> ChromaSettings:
         if self.CHROMA_USE_HTTP:

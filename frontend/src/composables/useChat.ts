@@ -39,7 +39,7 @@ export function useChat() {
       conversation_id: currentConversationId.value,
       kb_id: kbId || null,
       message: text,
-      model: 'openai/deepseek-r1',
+      model: 'openai/deepseek-v3',
       temperature: 0.7,
       stream: true,
     }

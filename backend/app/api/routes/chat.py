@@ -1,17 +1,32 @@
-"""聊天 API（SSE 流式输出）— Phase 2：支持 Agent 模式"""
+"""聊天 API（SSE 流式输出）— Phase 2/5：支持 Agent / GraphRAG / Multi-Agent / Adaptive / A/B
+
+策略分发：
+- agent       : 完整 Agent 工作流（路由/改写/评分/反思）
+- rag/naive   : 朴素向量 RAG（单轮检索 + 生成）
+- graph       : GraphRAG 图增强检索 + 生成
+- multi_agent : 多 Agent 协作（Supervisor + Specialist）
+- direct/web  : 无检索直接回答
+未显式指定时，Adaptive RAG 根据查询复杂度与知识库可用性动态选择策略。
+A/B 测试激活时，变体配置覆盖 model/temperature/strategy。
+"""
 import json
 import logging
 import time
+import uuid
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sse_starlette.sse import EventSourceResponse
 
 from app.api.deps import get_db, get_vector_store
 from app.core.rag.pipeline import RAGPipeline
-from app.core.rag.context_builder import build_context, build_rag_prompt
+from app.core.rag.context_builder import build_context, build_rag_prompt, compress_history
 from app.core.rag.retriever import ChromaRetriever
+from app.core.rag.adaptive import classify_query, select_strategy
+from app.core.graphrag.retriever import graph_augmented_search
+from app.core.graphrag.store import get_graph_store
 from app.db.vector_store import VectorStoreManager
 from app.db.models.knowledge import KnowledgeBase
 from app.db.models.message import MessageRole
@@ -64,7 +79,7 @@ async def chat_completions(
     db: AsyncSession = Depends(get_db),
     vector_store: VectorStoreManager = Depends(get_vector_store),
 ):
-    """SSE 流式聊天接口（支持 RAG 模式和 Agent 模式）"""
+    """SSE 流式聊天接口（支持多种策略 + Adaptive + A/B 测试）"""
     conv_service = ConversationService(db)
 
     # 1. 获取或创建对话
@@ -102,19 +117,69 @@ async def chat_completions(
         if kb:
             collection_name = kb.chroma_collection
 
-    # 5. 判断是否启用 Agent 模式
     agent_config = request.agent_config
-    use_agent = agent_config is not None and agent_config.enabled
 
-    if use_agent:
-        return await _handle_agent_mode(
-            request, conversation_id, collection_name, history, conv_service
+    # 5. A/B 测试：解析变体（覆盖 model/temperature/strategy）
+    ab_ctx: Optional[dict] = None
+    if settings.AB_TEST_ENABLED:
+        from app.api.routes.ab_test import resolve_variant
+        bucket = request.ab_bucket_key or conversation_id or str(uuid.uuid4())
+        resolved = await resolve_variant(db, request.kb_id, bucket)
+        if resolved:
+            exp, variant = resolved
+            ab_ctx = {"experiment_id": exp.id, "variant_id": variant.id}
+            vcfg = variant.config
+            request.model = vcfg.get("model", request.model)
+            request.temperature = vcfg.get("temperature", request.temperature)
+            if vcfg.get("strategy"):
+                request.strategy = vcfg["strategy"]
+            logger.info(f"A/B 命中实验 {exp.id} 变体 {variant.name}")
+
+    # 6. 确定策略
+    strategy = request.strategy
+    if agent_config is not None and agent_config.enabled:
+        strategy = strategy or "agent"
+    elif not strategy and settings.ADAPTIVE_ENABLED:
+        try:
+            classification = await classify_query(request.message, request.model)
+        except Exception as e:
+            logger.warning(f"Adaptive 分类异常，回退: {e}")
+            classification = {"complexity": "medium", "needs_retrieval": True,
+                              "needs_web": False, "needs_multi_step": False}
+        graph_available = bool(
+            collection_name and settings.GRAPHRAG_ENABLED
+            and get_graph_store().exists(collection_name)
         )
-    else:
+        strategy = select_strategy(
+            classification,
+            has_kb=bool(collection_name),
+            graph_available=graph_available,
+        )
+    if not strategy:
+        strategy = "agent" if collection_name else "direct"
+
+    logger.info(f"Chat strategy = {strategy} (kb={bool(collection_name)})")
+
+    # 7. 分发
+    if strategy == "multi_agent":
+        return await _handle_multi_agent_mode(
+            request, conversation_id, collection_name, history, conv_service, db, ab_ctx)
+    if strategy in ("graph",):
+        return await _handle_graph_mode(
+            request, conversation_id, collection_name, history, vector_store, conv_service, db, ab_ctx)
+    if strategy in ("direct", "web"):
+        return await _handle_direct_mode(
+            request, conversation_id, history, conv_service, db, ab_ctx)
+    if strategy in ("naive", "rag"):
         return await _handle_rag_mode(
-            request, conversation_id, collection_name, db, vector_store, conv_service
-        )
+            request, conversation_id, collection_name, db, vector_store, conv_service, ab_ctx)
 
+    # 默认 agent
+    return await _handle_agent_mode(
+        request, conversation_id, collection_name, history, conv_service, db, ab_ctx)
+
+
+# ========== 策略：Agent（Phase 2） ==========
 
 async def _handle_agent_mode(
     request: ChatRequest,
@@ -122,8 +187,9 @@ async def _handle_agent_mode(
     collection_name: Optional[str],
     history: list,
     conv_service: ConversationService,
+    db: AsyncSession,
+    ab_ctx: Optional[dict] = None,
 ):
-    """Agent 模式处理（Phase 2）"""
     from app.core.agent import run_agent_stream
 
     agent_cfg = request.agent_config
@@ -135,15 +201,8 @@ async def _handle_agent_mode(
         agent_trace = []
 
         try:
-            # 转换历史消息格式
-            history_messages = []
-            for msg in history:
-                history_messages.append({
-                    "role": msg['role'],
-                    "content": msg['content']or "",
-                })
+            history_messages = [{"role": m['role'], "content": m['content'] or ""} for m in history]
 
-            # 运行 Agent 工作流
             async for event in run_agent_stream(
                 question=request.message,
                 kb_id=request.kb_id,
@@ -155,58 +214,43 @@ async def _handle_agent_mode(
                 enable_web_search=agent_cfg.enable_web_search if agent_cfg else False,
             ):
                 event_type = event.get("event", "")
-
                 if event_type == "thinking":
-                    # 收集 agent_thoughts
-                    data = json.loads(event["data"])
-                    agent_trace.append(data)
-
-                elif event_type == "tool_call":
-                    pass  # tool_call 信息已在 thinking 中包含
-
+                    agent_trace.append(json.loads(event["data"]))
+                    yield event
                 elif event_type == "chunk":
-                    data = json.loads(event["data"])
-                    full_content += data.get("text", "")
-
+                    full_content += json.loads(event["data"]).get("text", "")
+                    yield event
                 elif event_type == "done":
+                    # 内部 done 仅用于收集数据，不向客户端透传（避免与下方统一 done 重复）
                     data = json.loads(event["data"])
                     citations = data.get("citations", [])
                     if not full_content:
                         full_content = data.get("generation", "")
-
-                yield event
-
-            # 如果 done 事件中没有 generation，以 chunk 形式补充
-            if not full_content:
-                logger.warning("Agent didn't produce any content")
-
+                else:
+                    yield event
+            # 统一发送最终 done（携带 conversation_id，供前端持久化对话）
+            yield {"event": "done", "data": json.dumps({
+                "conversation_id": conversation_id,
+                "generation": full_content,
+                "citations": citations,
+                "agent_trace": agent_trace,
+            })}
         except Exception as e:
             logger.error(f"Agent chat error: {e}", exc_info=True)
-            yield {
-                "event": "error",
-                "data": json.dumps({"error": f"Agent 处理请求时出错：{str(e)}"}),
-            }
+            yield {"event": "error", "data": json.dumps({"error": f"Agent 处理请求时出错：{str(e)}"})}
             return
 
-        # --- 保存 assistant 消息 ---
-        latency_ms = int((time.time() - start_time) * 1000)
-        tokens_input = len(request.message) // 4
-        tokens_output = len(full_content) // 4
-
-        await conv_service.add_message(
-            conversation_id=conversation_id,
-            role=MessageRole.assistant,
-            content=full_content,
-            citations=citations,
-            agent_trace=agent_trace,
-            tokens_input=tokens_input,
-            tokens_output=tokens_output,
-            latency_ms=latency_ms,
-            model_name=request.model,
+        await _save_and_log(
+            conv_service, db=db, conversation_id=conversation_id,
+            content=full_content, citations=citations, agent_trace=agent_trace,
+            model_name=request.model, start_time=start_time,
+            request=request, ab_ctx=ab_ctx,
         )
 
     return EventSourceResponse(event_generator())
 
+
+# ========== 策略：朴素向量 RAG（Phase 1） ==========
 
 async def _handle_rag_mode(
     request: ChatRequest,
@@ -215,8 +259,8 @@ async def _handle_rag_mode(
     db: AsyncSession,
     vector_store: VectorStoreManager,
     conv_service: ConversationService,
+    ab_ctx: Optional[dict] = None,
 ):
-    """RAG 模式处理（Phase 1 保留）"""
     pipeline = _create_pipeline(db, vector_store)
 
     async def event_generator():
@@ -227,58 +271,36 @@ async def _handle_rag_mode(
         tokens_output = 0
 
         try:
-            # --- 检索阶段 ---
             if collection_name:
                 yield {"event": "thinking", "data": json.dumps({"thought": "正在检索相关知识库..."})}
-
                 docs = await pipeline.retrieve(request.message, collection_name)
                 context = build_context(docs)
-
                 if docs:
-                    yield {
-                        "event": "tool_call",
-                        "data": json.dumps({
-                            "tool": "retriever",
-                            "input": request.message,
-                            "result": f"检索到 {len(docs)} 篇相关文档",
-                        }),
-                    }
-                    citations = [
-                        {
-                            "chunk_id": d.get("id", ""),
-                            "content": d.get("document", d.get("content", ""))[:200],
-                            "document": d.get("metadata", {}).get("filename", "未知"),
-                            "page": d.get("metadata", {}).get("page_num"),
-                            "score": round(1 - d.get("distance", 0), 4),
-                        }
-                        for d in docs[:5]
-                    ]
+                    yield {"event": "tool_call", "data": json.dumps({
+                        "tool": "retriever", "input": request.message,
+                        "result": f"检索到 {len(docs)} 篇相关文档"})}
+                    citations = [{
+                        "chunk_id": d.get("id", ""),
+                        "content": d.get("document", d.get("content", ""))[:200],
+                        "document": d.get("metadata", {}).get("filename", "未知"),
+                        "page": d.get("metadata", {}).get("page_num"),
+                        "score": round(1 - d.get("distance", 0), 4),
+                    } for d in docs[:5]]
                 else:
                     context = ""
-                    yield {
-                        "event": "thinking",
-                        "data": json.dumps({"thought": "未检索到相关文档，将直接回答..."}),
-                    }
+                    yield {"event": "thinking", "data": json.dumps({"thought": "未检索到相关文档，将直接回答..."})}
             else:
                 context = ""
                 yield {"event": "thinking", "data": json.dumps({"thought": "未指定知识库，将直接回答..."})}
 
-            # --- 生成阶段（流式）---
             if pipeline.llm_client:
                 messages = build_rag_prompt(request.message, context)
                 tokens_input = sum(len(m["content"]) for m in messages) // 4
-
                 from litellm import acompletion
-
                 response = await acompletion(
-                    model=request.model,
-                    messages=messages,
-                    temperature=request.temperature,
-                    stream=True,
-                    api_key=settings.LITELLM_API_KEY,
-                    api_base=settings.LITELLM_API_BASE,
+                    model=request.model, messages=messages, temperature=request.temperature,
+                    stream=True, api_key=settings.LITELLM_API_KEY, api_base=settings.LITELLM_API_BASE,
                 )
-
                 async for chunk in response:
                     delta = chunk.choices[0].delta if chunk.choices else None
                     if delta and delta.content:
@@ -286,47 +308,287 @@ async def _handle_rag_mode(
                         tokens_output += 1
                         yield {"event": "chunk", "data": json.dumps({"text": delta.content})}
             else:
-                if context:
-                    full_content = f"检索到以下相关信息：\n\n{context[:1000]}"
-                else:
-                    full_content = "请在环境变量中配置 LITELLM_API_KEY 以启用 AI 回答。"
+                full_content = context or "请在环境变量中配置 LITELLM_API_KEY 以启用 AI 回答。"
                 yield {"event": "chunk", "data": json.dumps({"text": full_content})}
 
+            # 统一发送最终 done（携带 conversation_id，供前端持久化对话）
+            yield {"event": "done", "data": json.dumps({
+                "conversation_id": conversation_id,
+                "generation": full_content,
+                "citations": citations,
+            })}
         except Exception as e:
             logger.error(f"Chat error: {e}", exc_info=True)
-            yield {
-                "event": "error",
-                "data": json.dumps({"error": f"处理请求时出错：{str(e)}"}),
-            }
+            yield {"event": "error", "data": json.dumps({"error": f"处理请求时出错：{str(e)}"})}
             return
 
-        # --- 完成事件 ---
-        latency_ms = int((time.time() - start_time) * 1000)
-
-        await conv_service.add_message(
-            conversation_id=conversation_id,
-            role=MessageRole.assistant,
-            content=full_content,
-            citations=citations,
-            tokens_input=tokens_input,
-            tokens_output=tokens_output,
-            latency_ms=latency_ms,
-            model_name=request.model,
+        await _save_and_log(
+            conv_service, db=db, conversation_id=conversation_id,
+            content=full_content, citations=citations,
+            tokens_input=tokens_input, tokens_output=tokens_output,
+            model_name=request.model, start_time=start_time,
+            request=request, ab_ctx=ab_ctx,
         )
 
-        yield {
-            "event": "done",
-            "data": json.dumps({
-                "message_id": "",
+    return EventSourceResponse(event_generator())
+
+
+# ========== 策略：GraphRAG 图增强（Phase 5） ==========
+
+async def _handle_graph_mode(
+    request: ChatRequest,
+    conversation_id: str,
+    collection_name: Optional[str],
+    history: list,
+    vector_store: VectorStoreManager,
+    conv_service: ConversationService,
+    db: AsyncSession,
+    ab_ctx: Optional[dict] = None,
+):
+    async def event_generator():
+        start_time = time.time()
+        full_content = ""
+        citations = []
+
+        try:
+            if not collection_name:
+                yield {"event": "thinking", "data": json.dumps({"thought": "未指定知识库，GraphRAG 退化为直接回答..."})}
+                docs = []
+                context = ""
+            else:
+                yield {"event": "thinking", "data": json.dumps({"thought": "执行 GraphRAG 图增强检索..."})}
+                docs = await _graph_retrieve(request.message, collection_name)
+                context = build_context(docs, max_tokens=settings.CONTEXT_MAX_TOKENS)
+                yield {"event": "tool_call", "data": json.dumps({
+                    "tool": "graph_retriever",
+                    "input": request.message,
+                    "result": f"图增强召回 {len(docs)} 篇分片"})}
+                citations = [{
+                    "chunk_id": d.get("id", ""),
+                    "content": (d.get("document") or d.get("content", ""))[:200],
+                    "document": d.get("metadata", {}).get("filename", "未知"),
+                    "page": d.get("metadata", {}).get("page_num"),
+                    "score": round(1 - d.get("distance", 0), 4) if d.get("distance") else None,
+                } for d in docs[:5]]
+
+            # 生成
+            messages = build_rag_prompt(request.message, context)
+            if history:
+                compressed = compress_history(history)
+                if compressed:
+                    messages.append({"role": "system", "content": f"对话历史：\n{compressed}"})
+            from litellm import acompletion
+            response = await acompletion(
+                model=request.model, messages=messages, temperature=request.temperature,
+                stream=True, api_key=settings.LITELLM_API_KEY, api_base=settings.LITELLM_API_BASE,
+            )
+            async for chunk in response:
+                delta = chunk.choices[0].delta if chunk.choices else None
+                if delta and delta.content:
+                    full_content += delta.content
+                    yield {"event": "chunk", "data": json.dumps({"text": delta.content})}
+
+            # 统一发送最终 done（携带 conversation_id，供前端持久化对话）
+            yield {"event": "done", "data": json.dumps({
                 "conversation_id": conversation_id,
+                "generation": full_content,
                 "citations": citations,
-                "tokens_input": tokens_input,
-                "tokens_output": tokens_output,
-                "latency_ms": latency_ms,
-            }),
-        }
+            })}
+        except Exception as e:
+            logger.error(f"Graph mode error: {e}", exc_info=True)
+            yield {"event": "error", "data": json.dumps({"error": f"GraphRAG 处理出错：{str(e)}"})}
+            return
+
+        await _save_and_log(
+            conv_service, db=db, conversation_id=conversation_id,
+            content=full_content, citations=citations,
+            model_name=request.model, start_time=start_time,
+            request=request, ab_ctx=ab_ctx,
+        )
 
     return EventSourceResponse(event_generator())
+
+
+# ========== 策略：多 Agent 协作（Phase 5） ==========
+
+async def _handle_multi_agent_mode(
+    request: ChatRequest,
+    conversation_id: str,
+    collection_name: Optional[str],
+    history: list,
+    conv_service: ConversationService,
+    db: AsyncSession,
+    ab_ctx: Optional[dict] = None,
+):
+    from app.core.agent import run_multi_agent_stream
+
+    async def event_generator():
+        start_time = time.time()
+        full_content = ""
+        agent_trace = []
+
+        try:
+            history_messages = [{"role": m['role'], "content": m['content'] or ""} for m in history]
+            async for event in run_multi_agent_stream(
+                question=request.message,
+                kb_id=request.kb_id,
+                collection_name=collection_name,
+                messages=history_messages,
+                model=request.model,
+            ):
+                event_type = event.get("event", "")
+                if event_type == "thinking":
+                    agent_trace.append(json.loads(event["data"]))
+                    yield event
+                elif event_type == "chunk":
+                    full_content += json.loads(event["data"]).get("text", "")
+                    yield event
+                elif event_type == "done":
+                    # 内部 done 仅收集，不向客户端透传（避免与下方统一 done 重复）
+                    continue
+                else:
+                    yield event
+            # 统一发送最终 done（携带 conversation_id，供前端持久化对话）
+            yield {"event": "done", "data": json.dumps({
+                "conversation_id": conversation_id,
+                "generation": full_content,
+                "citations": [],
+                "agent_trace": agent_trace,
+            })}
+        except Exception as e:
+            logger.error(f"Multi-agent chat error: {e}", exc_info=True)
+            yield {"event": "error", "data": json.dumps({"error": f"多 Agent 处理出错：{str(e)}"})}
+            return
+
+        await _save_and_log(
+            conv_service, db=db, conversation_id=conversation_id,
+            content=full_content, citations=[], agent_trace=agent_trace,
+            model_name=request.model, start_time=start_time,
+            request=request, ab_ctx=ab_ctx,
+        )
+
+    return EventSourceResponse(event_generator())
+
+
+# ========== 策略：直接回答 / 外部知识（Phase 5） ==========
+
+async def _handle_direct_mode(
+    request: ChatRequest,
+    conversation_id: str,
+    history: list,
+    conv_service: ConversationService,
+    db: AsyncSession,
+    ab_ctx: Optional[dict] = None,
+):
+    async def event_generator():
+        start_time = time.time()
+        full_content = ""
+        try:
+            note = "（外部知识模式）" if request.strategy == "web" else ""
+            yield {"event": "thinking", "data": json.dumps({"thought": f"{note}无需检索，直接回答..."})}
+            messages = [{"role": "system", "content": "你是智能问答助手，请直接回答用户问题。"}]
+            if history:
+                compressed = compress_history(history)
+                if compressed:
+                    messages.append({"role": "system", "content": f"对话历史：\n{compressed}"})
+            messages.append({"role": "user", "content": request.message})
+            from litellm import acompletion
+            response = await acompletion(
+                model=request.model, messages=messages, temperature=request.temperature,
+                stream=True, api_key=settings.LITELLM_API_KEY, api_base=settings.LITELLM_API_BASE,
+            )
+            async for chunk in response:
+                delta = chunk.choices[0].delta if chunk.choices else None
+                if delta and delta.content:
+                    full_content += delta.content
+                    yield {"event": "chunk", "data": json.dumps({"text": delta.content})}
+
+            # 统一发送最终 done（携带 conversation_id，供前端持久化对话）
+            yield {"event": "done", "data": json.dumps({
+                "conversation_id": conversation_id,
+                "generation": full_content,
+                "citations": [],
+            })}
+        except Exception as e:
+            logger.error(f"Direct mode error: {e}", exc_info=True)
+            yield {"event": "error", "data": json.dumps({"error": f"处理出错：{str(e)}"})}
+            return
+
+        await _save_and_log(
+            conv_service, db=db, conversation_id=conversation_id,
+            content=full_content, citations=[],
+            model_name=request.model, start_time=start_time,
+            request=request, ab_ctx=ab_ctx,
+        )
+
+    return EventSourceResponse(event_generator())
+
+
+# ========== 公共：保存消息 + A/B 事件 ==========
+
+async def _save_and_log(
+    conv_service: ConversationService,
+    db,
+    conversation_id: str,
+    content: str,
+    citations: list = None,
+    agent_trace: list = None,
+    tokens_input: int = 0,
+    tokens_output: int = 0,
+    model_name: str = "",
+    start_time: float = 0.0,
+    request: ChatRequest = None,
+    ab_ctx: Optional[dict] = None,
+):
+    latency_ms = int((time.time() - start_time) * 1000)
+    if not tokens_input:
+        tokens_input = len(request.message) // 4 if request else 0
+    if not tokens_output:
+        tokens_output = len(content) // 4
+
+    await conv_service.add_message(
+        conversation_id=conversation_id,
+        role=MessageRole.assistant,
+        content=content,
+        citations=citations or [],
+        agent_trace=agent_trace or [],
+        tokens_input=tokens_input,
+        tokens_output=tokens_output,
+        latency_ms=latency_ms,
+        model_name=model_name,
+    )
+
+    # A/B 事件上报
+    if ab_ctx and db is not None:
+        try:
+            from app.db.models.ab_test import ABEvent
+            db.add(ABEvent(
+                experiment_id=ab_ctx["experiment_id"],
+                variant_id=ab_ctx["variant_id"],
+                event_type="response",
+                conversation_id=conversation_id,
+                latency_ms=latency_ms,
+                tokens_input=tokens_input,
+                tokens_output=tokens_output,
+            ))
+            await db.commit()
+        except Exception as e:
+            logger.warning(f"A/B 事件上报失败: {e}")
+
+
+# ========== GraphRAG 检索辅助 ==========
+
+async def _graph_retrieve(question: str, collection_name: str, k: int = 10) -> list[dict]:
+    from langchain_ollama import OllamaEmbeddings
+    import asyncio
+    embedding_fn = OllamaEmbeddings(model=settings.EMBEDDING_MODEL, base_url=settings.OLLAMA_BASE_URL)
+    emb = await asyncio.to_thread(embedding_fn.embed_query, question)
+    vs = get_vector_store()
+
+    async def _vs(q, n):
+        return await asyncio.to_thread(vs.similarity_search, collection_name, emb, k=n)
+
+    return await graph_augmented_search(collection_name, question, _vs, k=k, model=settings.DEFAULT_MODEL)
 
 
 @router.get("/conversations")

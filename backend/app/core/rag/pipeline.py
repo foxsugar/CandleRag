@@ -7,7 +7,7 @@ from app.config.settings import settings
 from app.core.rag.context_builder import build_context, build_rag_prompt, compress_context_sliding_window
 from app.core.rag.retriever import ChromaRetriever
 from app.core.rag.reranker import get_reranker
-from app.core.rag.langfuse_tracing import get_tracer, get_litellm_callbacks
+from app.core.rag.langfuse_tracing import get_litellm_callbacks
 from app.db.vector_store import VectorStoreManager
 
 logger = logging.getLogger(__name__)
@@ -29,7 +29,6 @@ class RAGPipeline:
         self.llm_client = llm_client
         self.use_reranker = use_reranker
         self.use_context_compression = use_context_compression
-        self.tracer = get_tracer()
 
     async def retrieve(
         self,
@@ -140,11 +139,9 @@ class RAGPipeline:
     async def _call_llm(
         self, messages: list, model: str, temperature: float
     ) -> Tuple[str, int, int]:
-        """调用 LLM（非流式），集成 LangFuse 追踪"""
+        """调用 LLM（非流式），LangFuse 通过 litellm 原生回调全局追踪"""
         import asyncio
         from litellm import completion
-
-        start = time.time()
 
         def _sync_call():
             # Phase 3: 集成 LangFuse Callbacks
@@ -164,21 +161,10 @@ class RAGPipeline:
         response = await asyncio.to_thread(_sync_call)
         content = response.choices[0].message.content or ""
 
-        elapsed = int((time.time() - start) * 1000)
         tokens_input = sum(len(m["content"]) for m in messages) // 4
         tokens_output = len(content) // 4
 
-        # LangFuse 手动追踪
-        self.tracer.trace_llm_call(
-            model=model,
-            messages=messages,
-            response=content,
-            tokens_input=tokens_input,
-            tokens_output=tokens_output,
-            latency_ms=elapsed,
-            metadata={"pipeline": "rag_generate"},
-        )
-
+        # LangFuse 追踪已由 litellm 原生回调全局记录（含真实 token / 延迟）
         return content, tokens_input, tokens_output
 
     async def _call_llm_stream(self, messages: list, model: str, temperature: float):

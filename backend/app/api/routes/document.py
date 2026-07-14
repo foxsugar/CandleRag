@@ -13,6 +13,8 @@ from app.db.models.document import DocumentStatus
 from app.schemas.document import DocumentResponse, DocumentListResponse
 from app.services.document_service import DocumentService
 from app.services.knowledge_service import KnowledgeService
+from app.config.settings import settings
+from app.tasks.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +22,36 @@ router = APIRouter()
 
 # Phase 3: 支持图片文件类型
 ALLOWED_EXTENSIONS = {".pdf", ".docx", ".doc", ".txt", ".md", ".csv", ".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+
+
+def _dispatch_or_process(document_id: str) -> None:
+    """派发文档处理任务。
+
+    - CELERY_ENABLED=False 时直接同步处理；
+    - CELERY_ENABLED=True 时优先用 Celery 异步处理，但会先探测是否有可用 worker，
+      若 broker 不可达或没有任何 worker 在消费，则自动回退为同步处理，
+      避免任务入队后无人消费而永远停在 pending。
+    """
+    from app.tasks.document_tasks import process_document
+
+    if not settings.CELERY_ENABLED:
+        logger.info(f"Celery 已禁用，同步处理文档: {document_id}")
+        process_document(document_id)
+        return
+
+    try:
+        inspector = celery_app.control.inspect(timeout=1.0)
+        active = inspector.ping() or {}
+        if active:
+            process_document.delay(document_id)
+            logger.info(f"已派发文档处理任务(Celery): {document_id}")
+            return
+        logger.warning("未检测到可用的 Celery worker，改为同步处理文档")
+    except Exception as e:
+        logger.warning(f"Celery 不可用 ({e})，改为同步处理文档")
+
+    # 同步回退
+    process_document(document_id)
 
 
 def _doc_to_response(doc) -> DocumentResponse:
@@ -80,19 +112,8 @@ async def upload_document(
         file_path=temp_path,
     )
 
-    # 异步触发文档处理（Celery 任务）
-    try:
-        from app.tasks.document_tasks import process_document
-        process_document.delay(doc.id)
-        logger.info(f"Dispatched document processing task: {doc.id}")
-    except Exception as e:
-        logger.warning(f"Failed to dispatch Celery task: {e}")
-        # 如果 Celery 不可用，同步处理
-        try:
-            from app.tasks.document_tasks import process_document as sync_process
-            sync_process(doc.id)
-        except Exception as processing_error:
-            logger.error(f"Sync document processing failed: {processing_error}")
+    # 触发文档处理（Celery 异步 / 同步回退）
+    _dispatch_or_process(doc.id)
 
     return _doc_to_response(doc)
 
@@ -155,18 +176,6 @@ async def reindex_document(
     if not doc:
         raise HTTPException(status_code=404, detail="文档不存在")
 
-    # 重新触发处理
-    try:
-        from app.tasks.document_tasks import process_document
-        process_document.delay(doc_id)
-        logger.info(f"Dispatched reindex task: {doc_id}")
-    except Exception as e:
-        logger.warning(f"Failed to dispatch Celery task for reindex: {e}")
-        # Celery 不可用时，同步处理（开发环境回退）
-        try:
-            from app.tasks.document_tasks import process_document as sync_process
-            sync_process(doc_id)
-        except Exception as processing_error:
-            logger.error(f"Sync document processing failed: {processing_error}")
-            raise HTTPException(status_code=500, detail=f"触发重新处理失败: {processing_error}")
+    # 重新触发处理（Celery 异步 / 同步回退）
+    _dispatch_or_process(doc_id)
     return {"message": "已重新触发文档处理"}

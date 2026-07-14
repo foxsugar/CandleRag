@@ -78,10 +78,13 @@ onMounted(() => nextTick(highlight))
   color: #fff;
 }
 .av-user {
-  background: linear-gradient(135deg, #6366f1, #4f46e5);
+  background: var(--solid-bg);
+  color: var(--solid-fg);
 }
 .av-ai {
-  background: linear-gradient(135deg, #a855f7, #7c3aed);
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
 }
 .msg-body {
   max-width: min(760px, 82%);
@@ -100,14 +103,14 @@ onMounted(() => nextTick(highlight))
   box-shadow: var(--shadow-sm);
 }
 .bubble-user {
-  background: var(--primary-grad);
-  color: #fff;
+  background: var(--surface-2);
+  color: var(--text);
   border-bottom-right-radius: 5px;
 }
 .msg-ai .bubble {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-bottom-left-radius: 5px;
+  background: transparent;
+  border: none;
+  padding: 0;
 }
 .bubble-error {
   background: color-mix(in srgb, var(--danger) 10%, transparent);
@@ -122,7 +125,7 @@ onMounted(() => nextTick(highlight))
   display: inline-block;
   width: 7px;
   height: 15px;
-  background: var(--primary);
+  background: var(--text);
   border-radius: 2px;
   margin-left: 2px;
   vertical-align: text-bottom;

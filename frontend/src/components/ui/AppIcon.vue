@@ -82,6 +82,17 @@ const ICONS: Record<string, string[]> = {
   lock: ['M5 11h14a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z', 'M8 11V7a4 4 0 0 1 8 0v4'],
   stop: ['M5 5h14v14H5z'],
   flag: ['M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z', 'M4 22v-7'],
+  logo: [
+    'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z',
+    'M12 7v10',
+    'M7.5 9.5l9 5',
+    'M16.5 9.5l-9 5',
+  ],
+  eval: [
+    'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z',
+    'M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10z',
+    'M12 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2z',
+  ],
 }
 
 const paths = computed(() => ICONS[props.name] || ICONS.sparkles)

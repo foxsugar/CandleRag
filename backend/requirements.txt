@@ -5,22 +5,23 @@ asyncmy==0.2.10
 pymysql==1.1.1
 langchain==0.3.14
 langchain-community==0.3.14
-langchain-ollama>=0.1.0
+langchain-ollama>=0.2.0,<0.3  # 须 <0.3 以兼容 langchain_core 0.3.x（0.3.x 起要求 langchain_core>=0.3.76，可能拉入 1.x）
 langchain-chroma==0.2.2
 langgraph==0.2.60
 langgraph-checkpoint==2.0.10
 chromadb==0.6.3
 litellm==1.59.0
 celery[redis]==5.4.0
+billiard==4.2.0  # celery 5.4.0 的 fast_trace_task 与 billiard>=4.2.1 不兼容（celery#9389），须锁 4.2.0
 minio==7.2.14
 pydantic-settings==2.7.0
 # ── Phase 4 新增依赖 ──
 python-jose[cryptography]>=3.3.0    # JWT 认证
-passlib[bcrypt]>=1.7.4              # 密码哈希
+bcrypt>=4.0.1                      # 密码哈希 (直接调用，避免 passlib 与 bcrypt>=4.1 不兼容)
 reportlab>=4.0.0                    # PDF 导出
 python-multipart>=0.0.18           # 已存在
 python-dotenv==1.0.1
-langfuse>=3.10.0
+langfuse>=2.0,<3   # 追踪代码使用 v2 API（Langfuse.generation()/trace()、langfuse.callback），v3+ 已移除
 sse-starlette==2.2.1
 aiofiles==24.1.0
 unstructured[pdf,docx]==0.16.0
@@ -36,3 +37,12 @@ sentence-transformers>=3.0.0      # Cross-Encoder 重排序
 Pillow>=10.0.0                    # 图片处理（OCR）
 # pytesseract>=0.3.10             # Tesseract OCR（可选，需安装 Tesseract-OCR）
 # paddleocr>=2.8.0                # PaddleOCR（可选，中文 OCR 推荐）
+
+# ── Phase 5 新增依赖：RAG 评测（ragas）──
+ragas==0.2.15                     # RAG 自动化评测框架
+datasets                          # ragas 数据集依赖
+langchain-openai>=0.2.0,<0.3.0    # 将 LiteLLM 兼容端点包装为 ragas 可用的 LLM（须 <0.3 以兼容 langchain 0.3.x）
+
+# ── Phase 5 新增依赖：GraphRAG 知识图谱 ──
+networkx>=3.0                     # 知识图谱存储与遍历
+
