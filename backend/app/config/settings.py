@@ -134,6 +134,23 @@ class Settings(BaseSettings):
     # ── Phase 5: A/B 测试 ──
     AB_TEST_ENABLED: bool = True
 
+    # ── Phase 6: 复杂 PDF 混合解析（规则 / 本地 OCR / 多模态 VLM 三级路由）──
+    # 是否启用混合解析（关闭则 PDF 仍走旧 pdfplumber 纯文本抽取）
+    HYBRID_PDF_ENABLED: bool = True
+    # 是否对复杂页调用多模态 VLM（默认关闭：需配置支持多模态的模型与 API Key）
+    PDF_VLM_ENABLED: bool = False
+    # 多模态模型（需经 LiteLLM 网关可达，如阿里云百炼的 qwen-vl-max）
+    PDF_VLM_MODEL: str = "openai/qwen-vl-max"
+    PDF_VLM_DPI: int = 150          # VLM 渲染分辨率（越高越准越贵）
+    PDF_VLM_MAX_TOKENS: int = 2000
+    # 路由阈值：超过则判为视觉复杂页 → 升级 VLM（无 VLM 时降级规则）
+    PDF_COMPLEX_IMAGE_RATIO: float = 0.30   # 图片面积占比阈值
+    PDF_COMPLEX_TABLE_LINES: int = 20       # 表格线数量阈值
+    PDF_OCR_DPI: int = 200          # 扫描件 OCR 渲染分辨率
+    # L0 规则解析后端：pdfplumber（默认，轻量）或 mineru（高质量端到端，需 pip install mineru）
+    PDF_RULE_BACKEND: str = "pdfplumber"
+    PDF_MINERU_TIMEOUT: int = 600   # MinerU 整文档解析超时（秒）
+
     def get_chroma_settings(self) -> ChromaSettings:
         if self.CHROMA_USE_HTTP:
             return ChromaSettings(

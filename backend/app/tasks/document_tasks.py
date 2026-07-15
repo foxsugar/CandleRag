@@ -1,4 +1,5 @@
 """文档处理 Celery 任务：解析 → 切片 → 嵌入（Phase 3: 支持图片 OCR）"""
+import asyncio
 import logging
 import os
 from typing import List
@@ -174,8 +175,23 @@ def process_document(self, document_id: str):
                     await _update_status(db, doc, DocumentStatus.failed, "文件路径不存在")
                     return
 
-                text = parse_document(file_path, doc.file_type)
-                logger.info(f"Parsed {len(text)} chars from {doc.filename}")
+                # ── Phase 6: 复杂 PDF 混合解析路由 ──
+                if doc.file_type.lower() in PDF_EXTENSIONS and settings.HYBRID_PDF_ENABLED:
+                    from app.core.rag.pdf_hybrid_parser import parse_pdf_hybrid
+                    import asyncio
+                    hp = await asyncio.to_thread(parse_pdf_hybrid, file_path)
+                    text = hp.markdown
+                    doc.page_count = hp.page_count
+                    doc.meta_data = {
+                        **(doc.meta_data or {}),
+                        "hybrid_parse": hp.stats,
+                    }
+                    logger.info(
+                        f"混合解析 {doc.filename}: {hp.stats['rule_pages']}规则/"
+                        f"{hp.stats['ocr_pages']}OCR/{hp.stats['vlm_pages']}VLM 页"
+                    )
+                else:
+                    text = parse_document(file_path, doc.file_type)
 
                 # 2. 切片
                 chunk_strategy = kb.chunk_strategy or {}

@@ -27,6 +27,7 @@ aiofiles==24.1.0
 unstructured[pdf,docx]==0.16.0
 pdfminer.six==20240706  # 20260107 移除了 PSSyntaxError，导致 pdfplumber 报错
 pdfplumber==0.10.4
+PyMuPDF>=1.24.0             # 页面渲染为图片（供 VLM / 扫描件 OCR 使用）
 python-magic-bin>=0.4.14  # Windows libmagic DLL 支持，Linux/Mac 需改为 pip install python-magic
 alembic==1.14.0
 redis==5.2.1
