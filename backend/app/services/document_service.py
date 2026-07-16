@@ -69,6 +69,18 @@ class DocumentService:
         )
         return result.scalar_one_or_none()
 
+    async def get_chunk_by_chroma_id(
+        self, doc_id: str, chroma_id: str
+    ) -> Optional["DocumentChunk"]:
+        """根据文档 ID + 切片 chroma_id 获取完整切片记录（用于查看器加载完整片段）。"""
+        result = await self.db.execute(
+            select(DocumentChunk).where(
+                DocumentChunk.document_id == doc_id,
+                DocumentChunk.chroma_id == chroma_id,
+            )
+        )
+        return result.scalar_one_or_none()
+
     async def delete_document(self, doc_id: str) -> bool:
         """删除文档（含 Chroma 向量和切片记录）"""
         doc = await self.get_by_id(doc_id)

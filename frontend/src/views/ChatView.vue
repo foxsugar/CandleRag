@@ -103,6 +103,7 @@
             :timestamp="m.timestamp"
             :message-id="m.messageId"
             :error="m.error"
+            @open-citation="openViewer"
           />
           <div v-if="chat.isGenerating.value" class="gen-status">
             <span class="gen-dot spin" />
@@ -123,6 +124,20 @@
         </div>
       </div>
     </section>
+
+    <!-- 引用来源深链查看器 -->
+    <DocumentViewer
+      v-if="viewer"
+      :doc-id="viewer.docId"
+      :page="viewer.page"
+      :file-type="viewer.fileType"
+      :filename="viewer.filename"
+      :content="viewer.content"
+      :highlights="viewer.highlights"
+      :chunk-id="viewer.chunkId"
+      :query="viewer.query"
+      @close="viewer = null"
+    />
   </div>
 </template>
 
@@ -132,6 +147,7 @@ import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import MessageBubble from '@/components/chat/MessageBubble.vue'
 import ChatInput from '@/components/chat/ChatInput.vue'
+import DocumentViewer from '@/components/chat/DocumentViewer.vue'
 import { useChat } from '@/composables/useChat'
 import { useChatStore } from '@/stores/chat'
 import { knowledgeApi, type KnowledgeBase } from '@/api/knowledge'
@@ -150,6 +166,42 @@ const selectedKbId = ref<string | undefined>(undefined)
 const convOpen = ref(false)
 const agentPop = ref(false)
 const scrollRef = ref<HTMLElement | null>(null)
+
+// 引用来源深链查看器状态
+const viewer = ref<{
+  docId: string
+  page: number | null
+  fileType?: string
+  filename?: string
+  content?: string
+  highlights?: [number, number][]
+  chunkId?: string
+  query?: string
+} | null>(null)
+
+// 记录最近一次用户问题，用于查看器内高亮命中片段
+const lastQuery = ref('')
+watch(
+  () => chat.messages.value,
+  (msgs) => {
+    const lastUser = [...msgs].reverse().find((m) => m.role === 'user')
+    if (lastUser) lastQuery.value = lastUser.content
+  },
+  { deep: true },
+)
+
+function openViewer(c: any) {
+  viewer.value = {
+    docId: c.document_id,
+    page: c.page ?? null,
+    fileType: c.file_type,
+    filename: c.document,
+    content: c.content,
+    highlights: c.highlights,
+    chunkId: c.chunk_id,
+    query: lastQuery.value,
+  }
+}
 
 const agentRetries = computed({
   get: () => chatStore.agentMaxRetries,

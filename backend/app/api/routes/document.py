@@ -1,10 +1,12 @@
 """文档上传与管理 API（Phase 3：支持图片上传）"""
+import asyncio
 import logging
 import os
 import tempfile
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Form
+from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db, get_vector_store
@@ -13,6 +15,7 @@ from app.db.models.document import DocumentStatus
 from app.schemas.document import DocumentResponse, DocumentListResponse
 from app.services.document_service import DocumentService
 from app.services.knowledge_service import KnowledgeService
+from app.core.rag.highlight import compute_highlights, compute_semantic_highlights
 from app.config.settings import settings
 from app.tasks.celery_app import celery_app
 
@@ -162,6 +165,57 @@ async def delete_document(
     if not success:
         raise HTTPException(status_code=404, detail="文档不存在")
     return {"message": "文档已删除"}
+
+
+@router.get("/documents/{doc_id}/file")
+async def get_document_file(
+    doc_id: str,
+    db: AsyncSession = Depends(get_db),
+    vector_store: VectorStoreManager = Depends(get_vector_store),
+):
+    """返回文档原始文件，供前端查看器深链预览（PDF 支持 #page=N 跳转）。"""
+    doc_service = DocumentService(db, vector_store)
+    doc = await doc_service.get_by_id(doc_id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="文档不存在")
+    if not doc.file_path or not os.path.exists(doc.file_path):
+        raise HTTPException(status_code=404, detail="文件不存在或已被清理")
+    media_type = "application/pdf" if (doc.file_type or "").lower() == "pdf" else None
+    return FileResponse(
+        doc.file_path,
+        filename=doc.filename,
+        media_type=media_type,
+        content_disposition_type="inline",
+    )
+
+
+@router.get("/documents/{doc_id}/chunks/{chunk_id}")
+async def get_chunk_full(
+    doc_id: str,
+    chunk_id: str,
+    q: Optional[str] = Query(None, description="用户问题，用于计算高亮偏移"),
+    db: AsyncSession = Depends(get_db),
+    vector_store: VectorStoreManager = Depends(get_vector_store),
+):
+    """返回切片完整内容（查看器"加载完整片段"），可选 q 计算高亮。"""
+    doc_service = DocumentService(db, vector_store)
+    chunk = await doc_service.get_chunk_by_chroma_id(doc_id, chunk_id)
+    if not chunk:
+        raise HTTPException(status_code=404, detail="片段不存在")
+    content = chunk.content or ""
+    meta = chunk.meta_data or {}
+    # 语义级高亮（bge-m3 句向量）；无 q 时不计算
+    if q:
+        highlights = await asyncio.to_thread(compute_semantic_highlights, content, q)
+    else:
+        highlights = []
+    return {
+        "content": content,
+        "highlights": highlights,
+        "page": meta.get("page_index"),
+        "document_id": doc_id,
+        "chunk_id": chunk_id,
+    }
 
 
 @router.post("/documents/{doc_id}/reindex")

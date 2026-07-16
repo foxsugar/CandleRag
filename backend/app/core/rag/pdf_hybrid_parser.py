@@ -288,16 +288,61 @@ def parse_page_vlm(file_path: str, page_index: int, feats: PageFeatures) -> str:
 
 
 # ==================== MinerU 后端（可选高质量 L0） ====================
-def _run_mineru(file_path: str) -> str:
-    """调用 MinerU CLI 整文档解析，返回 Markdown（失败返回空字符串）。"""
+@dataclass
+class _MinerUOutput:
+    """MinerU 解析结果：整篇 Markdown + 逐页 Markdown（用于切片溯源）。"""
+    markdown: str
+    pages: List[PageParseResult]   # 1-based 页码，含逐页 markdown
+
+
+def _render_mineru_block(block: dict) -> str:
+    """将 content_list.json 中的单个 block 渲染为 Markdown 片段。"""
+    btype = block.get("type")
+    if btype in ("text", "title"):
+        return (block.get("text") or "").strip()
+    if btype == "equation":
+        tex = block.get("text") or ""
+        return f"$${tex}$$" if tex else ""
+    if btype == "table":
+        # 优先 markdown 表格，其次 html
+        return block.get("table_body") or block.get("html") or ""
+    if btype == "image":
+        path = block.get("img_path") or ""
+        cap = block.get("caption") or ""
+        return f"![{cap}]({path})" if path else (cap or "")
+    return (block.get("text") or "").strip()
+
+
+def _reconstruct_pages_from_content_list(content_list: list) -> List[PageParseResult]:
+    """按 page_idx 分组重建逐页 Markdown（page_idx 为 0-based，转 1-based）。"""
+    from collections import defaultdict
+    grouped: dict = defaultdict(list)
+    for block in content_list or []:
+        pidx = block.get("page_idx", 0)
+        rendered = _render_mineru_block(block)
+        if rendered:
+            grouped[pidx].append(rendered)
+    pages = []
+    for pidx in sorted(grouped.keys()):
+        md = "\n\n".join(grouped[pidx])
+        pages.append(PageParseResult(
+            page_index=pidx + 1,
+            level=ParseLevel.RULE,
+            planned_level=ParseLevel.RULE,
+            markdown=md,
+            char_count=len(md),
+        ))
+    return pages
+
+
+def _run_mineru(file_path: str) -> Optional[_MinerUOutput]:
+    """调用 MinerU CLI 整文档解析，返回整篇 Markdown + 逐页 Markdown。失败返回 None。"""
     import subprocess
     import shutil
     import glob
-    import tempfile
-    import os
+    import json
 
     out_dir = tempfile.mkdtemp(prefix="mineru_")
-    md = ""
     try:
         subprocess.run(
             ["mineru", "-p", file_path, "-o", out_dir, "-b", "pipeline"],
@@ -308,60 +353,81 @@ def _run_mineru(file_path: str) -> str:
             errors="replace",
             timeout=settings.PDF_MINERU_TIMEOUT,
         )
-        # 必须在清理目录前读取 Markdown（MinerU 3.x 输出结构：out_dir/<pdf名>/auto/<pdf名>.md）
+        # 必须在清理目录前读取（MinerU 3.x 输出结构：out_dir/<pdf名>/auto/）
         md_files = glob.glob(os.path.join(out_dir, "**", "*.md"), recursive=True)
+        cl_files = glob.glob(os.path.join(out_dir, "**", "*content_list.json"), recursive=True)
         if not md_files:
             logger.warning("MinerU 未产出 Markdown 文件")
-            return ""
+            return None
         md_files.sort(key=lambda p: os.path.getsize(p), reverse=True)
         with open(md_files[0], encoding="utf-8") as f:
-            md = f.read()
+            full_md = f.read()
+
+        # 用 content_list.json 重建逐页 markdown（含真实页码）
+        pages: List[PageParseResult] = []
+        if cl_files:
+            cl_files.sort(key=lambda p: os.path.getsize(p), reverse=True)
+            try:
+                with open(cl_files[0], encoding="utf-8") as f:
+                    content_list = json.load(f)
+                pages = _reconstruct_pages_from_content_list(content_list)
+            except Exception as e:
+                logger.warning(f"解析 MinerU content_list 失败，退化为整篇切片: {e}")
+                pages = []
+        return _MinerUOutput(markdown=full_md, pages=pages)
     except FileNotFoundError:
         logger.error("未找到 mineru 命令，请先安装：pip install mineru")
-        return ""
+        return None
     except subprocess.TimeoutExpired:
         logger.error(f"MinerU 解析超时（>{settings.PDF_MINERU_TIMEOUT}s）")
-        return ""
+        return None
     except subprocess.CalledProcessError as e:
         logger.error(f"MinerU 执行失败: {getattr(e, 'stderr', '')[:500]}")
-        return ""
+        return None
     except Exception as e:
         logger.error(f"读取 MinerU 输出失败: {e}")
-        return ""
+        return None
     finally:
         shutil.rmtree(out_dir, ignore_errors=True)
-
-    return md
 
 
 def _parse_with_mineru_backend(file_path: str) -> Optional[HybridParseResult]:
     """MinerU 后端：整文档高质量解析作为 L0。
 
-    成功返回结果（全部页标记 rule/mineru）；失败返回 None，交由 pdfplumber 回退。
+    成功返回结果（逐页带 markdown 与页码）；失败返回 None，交由 pdfplumber 回退。
     """
     import pdfplumber
 
-    md = _run_mineru(file_path)
-    if not md.strip():
+    out = _run_mineru(file_path)
+    if out is None or not out.markdown.strip():
         return None
 
-    # 仅用 pdfplumber 做轻量页数统计（不解析内容）
+    # 页数统计：优先 pdfplumber，其次逐页结果
     try:
         with pdfplumber.open(file_path) as pdf:
             total = len(pdf.pages)
     except Exception:
-        total = 1
+        total = max([p.page_index for p in out.pages], default=0)
 
+    # 用 MinerU content_list 重建的逐页 markdown（带真实页码）；缺失页补空
+    pages_map = {p.page_index: p for p in out.pages}
     pages = [
-        PageParseResult(
-            page_index=i + 1,
-            level=ParseLevel.RULE,
-            planned_level=ParseLevel.RULE,
-            markdown="",
-            char_count=0,
+        pages_map.get(
+            i + 1,
+            PageParseResult(
+                page_index=i + 1, level=ParseLevel.RULE,
+                planned_level=ParseLevel.RULE, markdown="", char_count=0,
+            ),
         )
         for i in range(total)
     ]
+    # 若 content_list 未产出逐页（pages 为空），退化为整篇单页切片
+    if not out.pages:
+        pages = [PageParseResult(
+            page_index=1, level=ParseLevel.RULE, planned_level=ParseLevel.RULE,
+            markdown=out.markdown, char_count=len(out.markdown),
+        )]
+
     stats = {
         "page_count": total,
         "rule_pages": total,
@@ -371,8 +437,11 @@ def _parse_with_mineru_backend(file_path: str) -> Optional[HybridParseResult]:
         "rule_backend": "mineru",
         "vlm_call_ratio": 0.0,
     }
-    logger.info(f"MinerU 解析完成: 共 {total} 页，输出 {len(md)} 字符")
-    return HybridParseResult(markdown=md, pages=pages, stats=stats, page_count=total)
+    logger.info(
+        f"MinerU 解析完成: 共 {total} 页，输出 {len(out.markdown)} 字符，"
+        f"逐页重建 {len(out.pages)} 页"
+    )
+    return HybridParseResult(markdown=out.markdown, pages=pages, stats=stats, page_count=total)
 
 
 # ==================== 主入口 ====================

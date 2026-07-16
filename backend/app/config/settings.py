@@ -46,6 +46,9 @@ class Settings(BaseSettings):
     # Embedding
     EMBEDDING_MODEL: str = "bge-m3"
     EMBEDDING_DIMENSION: int = 1024
+    # 语义高亮（基于 bge-m3 句向量）相似度阈值：句向量与问题向量余弦相似度
+    # 超过该阈值的句子将被高亮。范围 0~1，越大越严格。
+    SEMANTIC_HIGHLIGHT_THRESHOLD: float = 0.5
 
     # Ollama
     OLLAMA_BASE_URL: str = "http://localhost:11434"

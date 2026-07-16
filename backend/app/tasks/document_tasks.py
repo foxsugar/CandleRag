@@ -2,7 +2,8 @@
 import asyncio
 import logging
 import os
-from typing import List
+from dataclasses import dataclass
+from typing import List, Optional
 from uuid import uuid4
 
 from app.tasks.celery_app import celery_app
@@ -67,6 +68,31 @@ def split_text_into_chunks(
 
         start = end - chunk_overlap if end < text_len else text_len
 
+    return chunks
+
+
+@dataclass
+class _ChunkWithProvenance:
+    """携带溯源信息的切片：文本 + 页码 + 解析级别"""
+    text: str
+    page_index: Optional[int] = None    # 1-based 页码；未知为 None
+    source_level: Optional[str] = None  # rule / ocr / vlm / unknown
+
+
+def _split_with_provenance(pages, chunk_size, chunk_overlap, separators):
+    """按页切片并保留页码与解析级别。
+
+    pages: 可迭代的 (markdown_text, page_index, source_level) 元组。
+    返回 _ChunkWithProvenance 列表，全局顺序保持输入顺序。
+    """
+    chunks = []
+    for md, page_index, source_level in pages:
+        for piece in split_text_into_chunks(md, chunk_size, chunk_overlap, separators):
+            chunks.append(_ChunkWithProvenance(
+                text=piece,
+                page_index=page_index,
+                source_level=source_level,
+            ))
     return chunks
 
 
@@ -175,32 +201,56 @@ def process_document(self, document_id: str):
                     await _update_status(db, doc, DocumentStatus.failed, "文件路径不存在")
                     return
 
+                # 切片策略（在解析前读取，供混合解析分支使用）
+                chunk_strategy = kb.chunk_strategy or {}
+                chunk_size = chunk_strategy.get("chunk_size", 512)
+                chunk_overlap = chunk_strategy.get("chunk_overlap", 128)
+                separators = chunk_strategy.get("separators", None)
+
                 # ── Phase 6: 复杂 PDF 混合解析路由 ──
                 if doc.file_type.lower() in PDF_EXTENSIONS and settings.HYBRID_PDF_ENABLED:
                     from app.core.rag.pdf_hybrid_parser import parse_pdf_hybrid
-                    import asyncio
                     hp = await asyncio.to_thread(parse_pdf_hybrid, file_path)
-                    text = hp.markdown
                     doc.page_count = hp.page_count
                     doc.meta_data = {
                         **(doc.meta_data or {}),
                         "hybrid_parse": hp.stats,
                     }
+                    if hp.stats.get("rule_backend") == "mineru":
+                        # MinerU 逐页 markdown（来自 content_list 重建），带真实页码
+                        mineru_pages = [
+                            (p.markdown, p.page_index, "rule")
+                            for p in hp.pages if p.markdown.strip()
+                        ]
+                        if mineru_pages:
+                            chunk_objs = _split_with_provenance(
+                                mineru_pages, chunk_size, chunk_overlap, separators
+                            )
+                        else:
+                            # content_list 未产出逐页时退化为整篇切片
+                            chunk_objs = _split_with_provenance(
+                                [(hp.markdown, None, "rule")],
+                                chunk_size, chunk_overlap, separators,
+                            )
+                    else:
+                        # 逐页切片，保留页码与解析级别（rule/ocr/vlm）
+                        chunk_objs = _split_with_provenance(
+                            [(p.markdown, p.page_index, p.level.value) for p in hp.pages],
+                            chunk_size, chunk_overlap, separators,
+                        )
                     logger.info(
                         f"混合解析 {doc.filename}: {hp.stats['rule_pages']}规则/"
                         f"{hp.stats['ocr_pages']}OCR/{hp.stats['vlm_pages']}VLM 页"
                     )
                 else:
                     text = parse_document(file_path, doc.file_type)
+                    # 非混合解析：整篇切片，页码/解析级别未知
+                    chunk_objs = _split_with_provenance(
+                        [(text, None, "unknown")],
+                        chunk_size, chunk_overlap, separators,
+                    )
 
-                # 2. 切片
-                chunk_strategy = kb.chunk_strategy or {}
-                chunk_size = chunk_strategy.get("chunk_size", 512)
-                chunk_overlap = chunk_strategy.get("chunk_overlap", 128)
-                separators = chunk_strategy.get("separators", None)
-
-                raw_chunks = split_text_into_chunks(text, chunk_size, chunk_overlap, separators)
-                logger.info(f"Split into {len(raw_chunks)} chunks")
+                logger.info(f"Split into {len(chunk_objs)} chunks")
 
                 # 3. 生成嵌入并写入 Chroma
                 vector_store = get_vector_store()
@@ -218,29 +268,33 @@ def process_document(self, document_id: str):
                 all_documents = []
                 all_metadatas = []
 
-                for i, chunk_text in enumerate(raw_chunks):
+                for i, c in enumerate(chunk_objs):
                     chunk_id = str(uuid4())
                     chroma_ids.append(chunk_id)
+                    metadata = {
+                        "document_id": doc.id,
+                        "kb_id": doc.kb_id,
+                        "filename": doc.filename,
+                        "chunk_index": i,
+                        "file_type": doc.file_type,
+                        # 溯源三元组：文档 + 页码 + 解析级别（供前端深链与可信度标记）
+                        "page_index": c.page_index if c.page_index is not None else -1,
+                        "source_level": c.source_level or "unknown",
+                    }
                     chunk_records.append({
-                        "content": chunk_text,
+                        "content": c.text,
                         "chroma_id": chunk_id,
-                        "metadata": {
-                            "document_id": doc.id,
-                            "kb_id": doc.kb_id,
-                            "filename": doc.filename,
-                            "chunk_index": i,
-                            "file_type": doc.file_type,
-                        },
+                        "metadata": metadata,
                     })
 
                     try:
-                        embedding_vec = emb_fn.embed_query(chunk_text)
+                        embedding_vec = emb_fn.embed_query(c.text)
                     except Exception as e:
                         logger.warning(f"Embedding failed for chunk {i}, using zeros: {e}")
                         embedding_vec = [0.0] * settings.EMBEDDING_DIMENSION
 
                     all_embeddings.append(embedding_vec)
-                    all_documents.append(chunk_text)
+                    all_documents.append(c.text)
                     all_metadatas.append(chunk_records[-1]["metadata"])
 
                 # 批量写入 Chroma
@@ -269,9 +323,10 @@ def process_document(self, document_id: str):
 
                 # 5. 更新文档状态
                 doc.status = DocumentStatus.indexed
-                doc.chunk_count = len(raw_chunks)
+                doc.chunk_count = len(chunk_objs)
+                doc.error_message = None
                 await db.commit()
-                logger.info(f"Document processed successfully: {doc.filename} ({len(raw_chunks)} chunks)")
+                logger.info(f"Document processed successfully: {doc.filename} ({len(chunk_objs)} chunks)")
 
             except Exception as e:
                 await db.rollback()

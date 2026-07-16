@@ -9,6 +9,7 @@
 未显式指定时，Adaptive RAG 根据查询复杂度与知识库可用性动态选择策略。
 A/B 测试激活时，变体配置覆盖 model/temperature/strategy。
 """
+import asyncio
 import json
 import logging
 import time
@@ -25,6 +26,7 @@ from app.core.rag.pipeline import RAGPipeline
 from app.core.rag.context_builder import build_context, build_rag_prompt, compress_history
 from app.core.rag.retriever import ChromaRetriever
 from app.core.rag.adaptive import classify_query, select_strategy
+from app.core.rag.highlight import compute_highlights, compute_semantic_highlights_batch
 from app.core.graphrag.retriever import graph_augmented_search
 from app.core.graphrag.store import get_graph_store
 from app.db.vector_store import VectorStoreManager
@@ -38,6 +40,24 @@ from sqlalchemy import select
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+def _build_citation(d: dict, query: str) -> dict:
+    """构造单条引用来源，并基于用户问题计算高亮偏移（相对截断后的 content）。"""
+    raw = d.get("document") or d.get("content", "")
+    content = raw[:300]
+    dist = d.get("distance")
+    return {
+        "chunk_id": d.get("id", ""),
+        "content": content,
+        "highlights": compute_highlights(content, query),
+        "document": d.get("metadata", {}).get("filename", "未知"),
+        "document_id": d.get("metadata", {}).get("document_id", ""),
+        "page": d.get("metadata", {}).get("page_index"),
+        "file_type": d.get("metadata", {}).get("file_type"),
+        "source_level": d.get("metadata", {}).get("source_level", "unknown"),
+        "score": round(1 - dist, 4) if dist is not None else None,
+    }
 
 
 def _get_llm_client():
@@ -279,13 +299,17 @@ async def _handle_rag_mode(
                     yield {"event": "tool_call", "data": json.dumps({
                         "tool": "retriever", "input": request.message,
                         "result": f"检索到 {len(docs)} 篇相关文档"})}
-                    citations = [{
-                        "chunk_id": d.get("id", ""),
-                        "content": d.get("document", d.get("content", ""))[:200],
-                        "document": d.get("metadata", {}).get("filename", "未知"),
-                        "page": d.get("metadata", {}).get("page_num"),
-                        "score": round(1 - d.get("distance", 0), 4),
-                    } for d in docs[:5]]
+                    citations = [_build_citation(d, request.message) for d in docs[:8]]
+                    # 语义级高亮（bge-m3 句向量）：query 仅编码一次，批量高亮所有引用
+                    try:
+                        _contents = [c["content"] for c in citations]
+                        _hl = await asyncio.to_thread(
+                            compute_semantic_highlights_batch, _contents, request.message
+                        )
+                        for _c, _h in zip(citations, _hl):
+                            _c["highlights"] = _h
+                    except Exception as _e:
+                        logger.warning(f"Semantic highlight skipped: {_e}")
                 else:
                     context = ""
                     yield {"event": "thinking", "data": json.dumps({"thought": "未检索到相关文档，将直接回答..."})}
@@ -363,13 +387,17 @@ async def _handle_graph_mode(
                     "tool": "graph_retriever",
                     "input": request.message,
                     "result": f"图增强召回 {len(docs)} 篇分片"})}
-                citations = [{
-                    "chunk_id": d.get("id", ""),
-                    "content": (d.get("document") or d.get("content", ""))[:200],
-                    "document": d.get("metadata", {}).get("filename", "未知"),
-                    "page": d.get("metadata", {}).get("page_num"),
-                    "score": round(1 - d.get("distance", 0), 4) if d.get("distance") else None,
-                } for d in docs[:5]]
+                citations = [_build_citation(d, request.message) for d in docs[:8]]
+                # 语义级高亮（bge-m3 句向量）
+                try:
+                    _contents = [c["content"] for c in citations]
+                    _hl = await asyncio.to_thread(
+                        compute_semantic_highlights_batch, _contents, request.message
+                    )
+                    for _c, _h in zip(citations, _hl):
+                        _c["highlights"] = _h
+                except Exception as _e:
+                    logger.warning(f"Semantic highlight skipped: {_e}")
 
             # 生成
             messages = build_rag_prompt(request.message, context)

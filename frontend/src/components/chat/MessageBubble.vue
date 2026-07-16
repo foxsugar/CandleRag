@@ -11,7 +11,7 @@
         <span v-if="isStreaming" class="cursor" />
       </div>
 
-      <CitationCard v-if="citations && citations.length" :citations="citations" />
+      <CitationCard v-if="citations && citations.length" :citations="citations" @open="$emit('open-citation', $event)" />
       <AgentThought v-if="agentThoughts && agentThoughts.length" :thoughts="agentThoughts" />
 
       <div v-if="!isUser && !isStreaming && messageId" class="msg-actions">
@@ -42,6 +42,8 @@ const props = defineProps<{
   messageId?: string
   error?: boolean
 }>()
+
+const emit = defineEmits<{ (e: 'open-citation', citation: any): void }>()
 
 const isUser = computed(() => props.role === 'user')
 const rendered = computed(() => renderMarkdown(props.content || ''))
