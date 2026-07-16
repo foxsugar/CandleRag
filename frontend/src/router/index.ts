@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { getToken } from '@/api/client'
 
 const routes = [
   { path: '/', redirect: '/chat' },
@@ -69,6 +70,21 @@ const router = createRouter({
   history: createWebHistory(),
   routes,
   scrollBehavior: () => ({ top: 0 }),
+})
+
+router.beforeEach((to) => {
+  const token = getToken()
+  const publicNames = ['login', 'register']
+  if (publicNames.includes(to.name as string)) {
+    // 已登录用户访问登录/注册页 → 跳回对话
+    if (token) return { name: 'chat' }
+    return true
+  }
+  // 其余页面必须登录，否则跳转登录并携带回跳地址
+  if (!token) {
+    return { name: 'login', query: { redirect: to.fullPath } }
+  }
+  return true
 })
 
 router.afterEach((to) => {

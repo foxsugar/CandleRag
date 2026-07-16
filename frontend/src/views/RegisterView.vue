@@ -91,7 +91,8 @@ async function submit() {
       display_name: displayName.value || username.value,
     })
     ui.success('注册成功')
-    router.push('/chat')
+    const redirect = (router.currentRoute.value.query.redirect as string) || '/chat'
+    router.push(redirect)
   } catch (e: any) {
     ui.error(e.message || '注册失败')
   } finally {

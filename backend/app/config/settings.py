@@ -154,6 +154,12 @@ class Settings(BaseSettings):
     PDF_RULE_BACKEND: str = "pdfplumber"
     PDF_MINERU_TIMEOUT: int = 600   # MinerU 整文档解析超时（秒）
 
+    # ── 雪花算法 ID 生成 ──
+    # 多实例部署时，必须为每个节点分配不同的 worker_id / datacenter_id（0~31），
+    # 否则同一毫秒内不同节点可能生成重复 ID。
+    SNOWFLAKE_WORKER_ID: int = 1
+    SNOWFLAKE_DATACENTER_ID: int = 1
+
     def get_chroma_settings(self) -> ChromaSettings:
         if self.CHROMA_USE_HTTP:
             return ChromaSettings(

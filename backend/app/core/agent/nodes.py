@@ -239,12 +239,12 @@ async def retriever_node(state: AgentState) -> dict:
         # 导入并创建 retriever
         from app.db.vector_store import VectorStoreManager
         from app.core.rag.retriever import ChromaRetriever
-        from langchain_ollama import OllamaEmbeddings
+        from app.core.rag.embeddings import get_embedding_fn
 
-        embedding_fn = OllamaEmbeddings(
-            model=settings.EMBEDDING_MODEL,
-            base_url=settings.OLLAMA_BASE_URL,
-        )
+        embedding_fn = get_embedding_fn()
+        if embedding_fn is None:
+            logger.warning("Embedding client unavailable; skip retrieval")
+            return []
         retriever = ChromaRetriever(embedding_function=embedding_fn)
         vector_store = VectorStoreManager()
 

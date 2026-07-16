@@ -66,7 +66,8 @@ async function submit() {
   try {
     await auth.login(username.value, password.value)
     ui.success('登录成功')
-    router.push('/chat')
+    const redirect = (router.currentRoute.value.query.redirect as string) || '/chat'
+    router.push(redirect)
   } catch (e: any) {
     ui.error(e.message || '登录失败')
   } finally {

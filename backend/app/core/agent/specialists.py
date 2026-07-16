@@ -36,13 +36,12 @@ async def _call_llm(messages: list[dict], model: Optional[str] = None, temperatu
 
 async def _retrieve_docs(question: str, collection_name: str, k: int = 8) -> list[dict]:
     """检索分片（优先 GraphRAG 增强，失败回退纯向量）"""
-    from langchain_ollama import OllamaEmbeddings
+    from app.core.rag.embeddings import embed_query
     from app.db.vector_store import get_vector_store
 
     try:
-        embedding_fn = OllamaEmbeddings(model=settings.EMBEDDING_MODEL, base_url=settings.OLLAMA_BASE_URL)
         import asyncio
-        emb = await asyncio.to_thread(embedding_fn.embed_query, question)
+        emb = await asyncio.to_thread(embed_query, question)
         vs = get_vector_store()
 
         async def _vs(q, n):

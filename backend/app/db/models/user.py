@@ -3,10 +3,10 @@ from datetime import datetime
 from sqlalchemy import String, Boolean, DateTime, func
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.models.base import Base, UUIDMixin, TimestampMixin
+from app.db.models.base import Base, SnowflakeMixin, TimestampMixin
 
 
-class User(Base, UUIDMixin, TimestampMixin):
+class User(Base, SnowflakeMixin, TimestampMixin):
     """用户模型 (Phase 4: 用户认证与权限)"""
     __tablename__ = "users"
 

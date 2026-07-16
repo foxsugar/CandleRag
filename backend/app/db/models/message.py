@@ -3,7 +3,7 @@ from datetime import datetime
 from sqlalchemy import String, Text, Integer, Enum, ForeignKey, JSON, DateTime, func
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.models.base import Base, UUIDMixin
+from app.db.models.base import Base, SnowflakeMixin
 import enum
 
 
@@ -14,11 +14,14 @@ class MessageRole(str, enum.Enum):
     tool = "tool"
 
 
-class Message(Base, UUIDMixin):
+class Message(Base, SnowflakeMixin):
     __tablename__ = "messages"
 
     conversation_id: Mapped[str] = mapped_column(
-        String(36), ForeignKey("conversations.id", ondelete="CASCADE"), nullable=False
+        String(20), ForeignKey("conversations.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[Optional[str]] = mapped_column(
+        String(20), ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True
     )
     role: Mapped[MessageRole] = mapped_column(
         Enum(MessageRole), nullable=False

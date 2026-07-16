@@ -21,7 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sse_starlette.sse import EventSourceResponse
 
-from app.api.deps import get_db, get_vector_store
+from app.api.deps import get_db, get_vector_store, require_user
 from app.core.rag.pipeline import RAGPipeline
 from app.core.rag.context_builder import build_context, build_rag_prompt, compress_history
 from app.core.rag.retriever import ChromaRetriever
@@ -32,6 +32,7 @@ from app.core.graphrag.store import get_graph_store
 from app.db.vector_store import VectorStoreManager
 from app.db.models.knowledge import KnowledgeBase
 from app.db.models.message import MessageRole
+from app.db.models.user import User
 from app.schemas.chat import ChatRequest, AgentConfigSchema
 from app.services.conversation_service import ConversationService
 from app.config.settings import settings
@@ -60,6 +61,32 @@ def _build_citation(d: dict, query: str) -> dict:
     }
 
 
+async def _fetch_cached_sentences(db, chroma_ids: list) -> dict:
+    """批量取 chunk 预存句向量，返回 {chroma_id: [[start, end, vec], ...]}。
+
+    用于语义高亮：命中 chunk 若已索引预存句向量，则查询时零句子 Ollama 调用。
+    """
+    if not chroma_ids:
+        return {}
+    try:
+        from sqlalchemy import select
+        from app.db.models.document_chunk import DocumentChunk
+
+        result = await db.execute(
+            select(DocumentChunk.chroma_id, DocumentChunk.sentence_embeddings).where(
+                DocumentChunk.chroma_id.in_(chroma_ids)
+            )
+        )
+        out = {}
+        for cid, sents in result.all():
+            if sents:
+                out[cid] = sents
+        return out
+    except Exception as e:
+        logger.warning(f"Fetch cached sentences failed: {e}")
+        return {}
+
+
 def _get_llm_client():
     """获取 LiteLLM 客户端（懒加载）"""
     try:
@@ -72,17 +99,11 @@ def _get_llm_client():
 
 def _create_pipeline(db: AsyncSession, vector_store: VectorStoreManager) -> RAGPipeline:
     """创建 RAG Pipeline 实例"""
-    from langchain_ollama import OllamaEmbeddings
+    from app.core.rag.embeddings import get_embedding_fn
 
-    try:
-        embedding_fn = OllamaEmbeddings(
-            model=settings.EMBEDDING_MODEL,
-            base_url=settings.OLLAMA_BASE_URL,
-        )
-        logger.info(f"Using OllamaEmbeddings with model={settings.EMBEDDING_MODEL}")
-    except Exception as e:
-        logger.warning(f"Failed to create OllamaEmbeddings: {e}")
-        embedding_fn = None
+    embedding_fn = get_embedding_fn()
+    if embedding_fn is None:
+        logger.warning("Embedding client unavailable; retrieval will be disabled")
 
     retriever = ChromaRetriever(embedding_function=embedding_fn) if embedding_fn else None
     pipeline = RAGPipeline(
@@ -98,6 +119,7 @@ async def chat_completions(
     request: ChatRequest,
     db: AsyncSession = Depends(get_db),
     vector_store: VectorStoreManager = Depends(get_vector_store),
+    current_user: User = Depends(require_user),
 ):
     """SSE 流式聊天接口（支持多种策略 + Adaptive + A/B 测试）"""
     conv_service = ConversationService(db)
@@ -105,7 +127,7 @@ async def chat_completions(
     # 1. 获取或创建对话
     conversation_id = request.conversation_id
     if conversation_id:
-        conv = await conv_service.get_by_id(conversation_id)
+        conv = await conv_service.get_by_id(conversation_id, user_id=current_user.id)
         if not conv:
             raise HTTPException(status_code=404, detail="对话不存在")
     else:
@@ -114,6 +136,7 @@ async def chat_completions(
             title=request.message[:50] + ("..." if len(request.message) > 50 else ""),
             kb_id=request.kb_id,
             agent_config=agent_config_dict,
+            user_id=current_user.id,
         )
         conversation_id = conv.id
 
@@ -122,6 +145,7 @@ async def chat_completions(
         conversation_id=conversation_id,
         role=MessageRole.user,
         content=request.message,
+        user_id=current_user.id,
     )
 
     # 3. 获取历史消息
@@ -183,20 +207,25 @@ async def chat_completions(
     # 7. 分发
     if strategy == "multi_agent":
         return await _handle_multi_agent_mode(
-            request, conversation_id, collection_name, history, conv_service, db, ab_ctx)
+            request, conversation_id, collection_name, history, conv_service, db, ab_ctx,
+            user_id=current_user.id)
     if strategy in ("graph",):
         return await _handle_graph_mode(
-            request, conversation_id, collection_name, history, vector_store, conv_service, db, ab_ctx)
+            request, conversation_id, collection_name, history, vector_store, conv_service, db, ab_ctx,
+            user_id=current_user.id)
     if strategy in ("direct", "web"):
         return await _handle_direct_mode(
-            request, conversation_id, history, conv_service, db, ab_ctx)
+            request, conversation_id, history, conv_service, db, ab_ctx,
+            user_id=current_user.id)
     if strategy in ("naive", "rag"):
         return await _handle_rag_mode(
-            request, conversation_id, collection_name, db, vector_store, conv_service, ab_ctx)
+            request, conversation_id, collection_name, db, vector_store, conv_service, ab_ctx,
+            user_id=current_user.id)
 
     # 默认 agent
     return await _handle_agent_mode(
-        request, conversation_id, collection_name, history, conv_service, db, ab_ctx)
+        request, conversation_id, collection_name, history, conv_service, db, ab_ctx,
+        user_id=current_user.id)
 
 
 # ========== 策略：Agent（Phase 2） ==========
@@ -209,6 +238,7 @@ async def _handle_agent_mode(
     conv_service: ConversationService,
     db: AsyncSession,
     ab_ctx: Optional[dict] = None,
+    user_id: str = None,
 ):
     from app.core.agent import run_agent_stream
 
@@ -264,7 +294,7 @@ async def _handle_agent_mode(
             conv_service, db=db, conversation_id=conversation_id,
             content=full_content, citations=citations, agent_trace=agent_trace,
             model_name=request.model, start_time=start_time,
-            request=request, ab_ctx=ab_ctx,
+            request=request, ab_ctx=ab_ctx, user_id=user_id,
         )
 
     return EventSourceResponse(event_generator())
@@ -280,6 +310,7 @@ async def _handle_rag_mode(
     vector_store: VectorStoreManager,
     conv_service: ConversationService,
     ab_ctx: Optional[dict] = None,
+    user_id: str = None,
 ):
     pipeline = _create_pipeline(db, vector_store)
 
@@ -300,11 +331,14 @@ async def _handle_rag_mode(
                         "tool": "retriever", "input": request.message,
                         "result": f"检索到 {len(docs)} 篇相关文档"})}
                     citations = [_build_citation(d, request.message) for d in docs[:8]]
-                    # 语义级高亮（bge-m3 句向量）：query 仅编码一次，批量高亮所有引用
+                    # 语义级高亮（bge-m3 句向量）：优先用索引预存句向量（零句子 embed）
                     try:
+                        _chroma_ids = [d["id"] for d in docs[:8]]
+                        _cached_map = await _fetch_cached_sentences(db, _chroma_ids)
+                        _cached_list = [_cached_map.get(cid) for cid in _chroma_ids]
                         _contents = [c["content"] for c in citations]
                         _hl = await asyncio.to_thread(
-                            compute_semantic_highlights_batch, _contents, request.message
+                            compute_semantic_highlights_batch, _contents, request.message, None, _cached_list
                         )
                         for _c, _h in zip(citations, _hl):
                             _c["highlights"] = _h
@@ -351,7 +385,7 @@ async def _handle_rag_mode(
             content=full_content, citations=citations,
             tokens_input=tokens_input, tokens_output=tokens_output,
             model_name=request.model, start_time=start_time,
-            request=request, ab_ctx=ab_ctx,
+            request=request, ab_ctx=ab_ctx, user_id=user_id,
         )
 
     return EventSourceResponse(event_generator())
@@ -368,6 +402,7 @@ async def _handle_graph_mode(
     conv_service: ConversationService,
     db: AsyncSession,
     ab_ctx: Optional[dict] = None,
+    user_id: str = None,
 ):
     async def event_generator():
         start_time = time.time()
@@ -388,11 +423,14 @@ async def _handle_graph_mode(
                     "input": request.message,
                     "result": f"图增强召回 {len(docs)} 篇分片"})}
                 citations = [_build_citation(d, request.message) for d in docs[:8]]
-                # 语义级高亮（bge-m3 句向量）
+                # 语义级高亮（bge-m3 句向量）：优先用索引预存句向量（零句子 embed）
                 try:
+                    _chroma_ids = [d["id"] for d in docs[:8]]
+                    _cached_map = await _fetch_cached_sentences(db, _chroma_ids)
+                    _cached_list = [_cached_map.get(cid) for cid in _chroma_ids]
                     _contents = [c["content"] for c in citations]
                     _hl = await asyncio.to_thread(
-                        compute_semantic_highlights_batch, _contents, request.message
+                        compute_semantic_highlights_batch, _contents, request.message, None, _cached_list
                     )
                     for _c, _h in zip(citations, _hl):
                         _c["highlights"] = _h
@@ -431,7 +469,7 @@ async def _handle_graph_mode(
             conv_service, db=db, conversation_id=conversation_id,
             content=full_content, citations=citations,
             model_name=request.model, start_time=start_time,
-            request=request, ab_ctx=ab_ctx,
+            request=request, ab_ctx=ab_ctx, user_id=user_id,
         )
 
     return EventSourceResponse(event_generator())
@@ -447,6 +485,7 @@ async def _handle_multi_agent_mode(
     conv_service: ConversationService,
     db: AsyncSession,
     ab_ctx: Optional[dict] = None,
+    user_id: str = None,
 ):
     from app.core.agent import run_multi_agent_stream
 
@@ -492,7 +531,7 @@ async def _handle_multi_agent_mode(
             conv_service, db=db, conversation_id=conversation_id,
             content=full_content, citations=[], agent_trace=agent_trace,
             model_name=request.model, start_time=start_time,
-            request=request, ab_ctx=ab_ctx,
+            request=request, ab_ctx=ab_ctx, user_id=user_id,
         )
 
     return EventSourceResponse(event_generator())
@@ -507,6 +546,7 @@ async def _handle_direct_mode(
     conv_service: ConversationService,
     db: AsyncSession,
     ab_ctx: Optional[dict] = None,
+    user_id: str = None,
 ):
     async def event_generator():
         start_time = time.time()
@@ -546,7 +586,7 @@ async def _handle_direct_mode(
             conv_service, db=db, conversation_id=conversation_id,
             content=full_content, citations=[],
             model_name=request.model, start_time=start_time,
-            request=request, ab_ctx=ab_ctx,
+            request=request, ab_ctx=ab_ctx, user_id=user_id,
         )
 
     return EventSourceResponse(event_generator())
@@ -567,6 +607,7 @@ async def _save_and_log(
     start_time: float = 0.0,
     request: ChatRequest = None,
     ab_ctx: Optional[dict] = None,
+    user_id: Optional[str] = None,
 ):
     latency_ms = int((time.time() - start_time) * 1000)
     if not tokens_input:
@@ -584,6 +625,7 @@ async def _save_and_log(
         tokens_output=tokens_output,
         latency_ms=latency_ms,
         model_name=model_name,
+        user_id=user_id,
     )
 
     # A/B 事件上报
@@ -607,10 +649,9 @@ async def _save_and_log(
 # ========== GraphRAG 检索辅助 ==========
 
 async def _graph_retrieve(question: str, collection_name: str, k: int = 10) -> list[dict]:
-    from langchain_ollama import OllamaEmbeddings
     import asyncio
-    embedding_fn = OllamaEmbeddings(model=settings.EMBEDDING_MODEL, base_url=settings.OLLAMA_BASE_URL)
-    emb = await asyncio.to_thread(embedding_fn.embed_query, question)
+    from app.core.rag.embeddings import embed_query
+    emb = await asyncio.to_thread(embed_query, question)
     vs = get_vector_store()
 
     async def _vs(q, n):
@@ -624,10 +665,11 @@ async def list_conversations(
     skip: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_user),
 ):
-    """获取对话列表"""
+    """获取对话列表（仅当前用户）"""
     conv_service = ConversationService(db)
-    items, total = await conv_service.get_list(skip=skip, limit=limit)
+    items, total = await conv_service.get_list(skip=skip, limit=limit, user_id=current_user.id)
     return {
         "items": [
             {
@@ -649,14 +691,15 @@ async def list_conversations(
 async def get_conversation(
     conversation_id: str,
     db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_user),
 ):
-    """获取对话详情（含消息列表）"""
+    """获取对话详情（含消息列表，按当前用户隔离）"""
     conv_service = ConversationService(db)
-    conv = await conv_service.get_by_id(conversation_id)
+    conv = await conv_service.get_by_id(conversation_id, user_id=current_user.id)
     if not conv:
         raise HTTPException(status_code=404, detail="对话不存在")
 
-    messages = await conv_service.get_messages(conversation_id)
+    messages = await conv_service.get_messages(conversation_id, user_id=current_user.id)
     return {
         "id": conv.id,
         "title": conv.title,
@@ -687,10 +730,11 @@ async def get_conversation(
 async def delete_conversation(
     conversation_id: str,
     db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_user),
 ):
-    """删除对话"""
+    """删除对话（仅删除本人对话）"""
     conv_service = ConversationService(db)
-    success = await conv_service.delete(conversation_id)
+    success = await conv_service.delete(conversation_id, user_id=current_user.id)
     if not success:
         raise HTTPException(status_code=404, detail="对话不存在")
     return {"message": "对话已删除"}

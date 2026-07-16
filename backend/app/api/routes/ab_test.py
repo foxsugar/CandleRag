@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_db, get_current_user
+from app.api.deps import get_db, get_current_user, require_user
 from app.db.models.ab_test import (
     ABExperiment, ABVariant, ABAssignment, ABEvent, ExperimentStatus,
 )
@@ -24,7 +24,7 @@ from app.schemas.ab_test import (
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_user)])
 
 
 # ========== 内部工具：变体解析与分配 ==========

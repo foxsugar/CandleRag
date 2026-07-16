@@ -2,10 +2,10 @@ from typing import Optional
 from sqlalchemy import String, Text, Integer, Boolean, JSON
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.models.base import Base, UUIDMixin, TimestampMixin
+from app.db.models.base import Base, SnowflakeMixin, TimestampMixin
 
 
-class KnowledgeBase(Base, UUIDMixin, TimestampMixin):
+class KnowledgeBase(Base, SnowflakeMixin, TimestampMixin):
     __tablename__ = "knowledge_bases"
 
     name: Mapped[str] = mapped_column(String(200), nullable=False)

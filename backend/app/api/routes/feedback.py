@@ -13,7 +13,7 @@ from app.schemas.auth import FeedbackCreate, FeedbackResponse, FeedbackStats
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_user)])
 
 
 @router.post("/feedback", response_model=FeedbackResponse, status_code=201)

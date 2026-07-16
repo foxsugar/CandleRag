@@ -1,8 +1,12 @@
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase
 from sqlalchemy.pool import NullPool
+from sqlalchemy import text
 
 from app.config.settings import settings
+import logging
+
+logger = logging.getLogger(__name__)
 
 async_engine = create_async_engine(
     settings.DATABASE_URL,
@@ -27,3 +31,24 @@ async def init_db():
     from app.db.models import Base
     async with async_engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+    # 迁移：新增 sentence_embeddings 列。create_all 仅建表、不会给已存在的表加列，
+    # 因此对已部署库需显式 ALTER；列已存在（MySQL 错误 1060）时静默忽略。
+    async with async_engine.begin() as conn:
+        try:
+            await conn.execute(
+                text("ALTER TABLE document_chunks ADD COLUMN sentence_embeddings JSON NULL")
+            )
+            logger.info("Migrated: added document_chunks.sentence_embeddings")
+        except Exception as e:  # 列已存在等
+            logger.debug(f"Skip sentence_embeddings migration: {e}")
+
+    # 迁移：conversations / messages 增加 user_id（绑定用户、实现多用户隔离）
+    for _tbl, _col in (("conversations", "user_id"), ("messages", "user_id")):
+        async with async_engine.begin() as conn:
+            try:
+                await conn.execute(
+                    text(f"ALTER TABLE {_tbl} ADD COLUMN {_col} VARCHAR(20) NULL")
+                )
+                logger.info(f"Migrated: added {_tbl}.{_col}")
+            except Exception as e:
+                logger.debug(f"Skip {_tbl}.{_col} migration: {e}")

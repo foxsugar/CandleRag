@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_db
+from app.api.deps import get_db, require_user
 from app.db.models.conversation import Conversation
 from app.db.models.message import Message
 from app.db.models.knowledge import KnowledgeBase
@@ -14,7 +14,7 @@ from app.db.models.feedback import MessageFeedback
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_user)])
 
 
 @router.get("/overview")

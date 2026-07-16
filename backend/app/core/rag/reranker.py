@@ -117,8 +117,8 @@ class Reranker:
     def _rerank_bailian(self, query, documents, top_k):
         api_key = settings.BAILIAN_API_KEY or settings.LITELLM_API_KEY
         if not api_key:
-            logger.warning("Bailian rerank enabled but no API key found; falling back to score sort")
-            return self._fallback_sort(documents, top_k)
+            logger.warning("Bailian rerank enabled but no API key found; cascading to local reranker")
+            return self._rerank_local_fallback(query, documents, top_k)
 
         url = f"{settings.BAILIAN_API_BASE.rstrip('/')}/api/v1/services/rerank/text-rerank/text-rerank"
         docs = [d.get("content", d.get("document", "")) for d in documents]
@@ -138,8 +138,8 @@ class Reranker:
             data = resp.json()
             results = data["output"]["results"]  # 已按相关性降序，每项含 index / relevance_score
         except Exception as e:
-            logger.error(f"Bailian rerank API failed: {e}")
-            return self._fallback_sort(documents, top_k)
+            logger.error(f"Bailian rerank API failed: {e}; cascading to local reranker")
+            return self._rerank_local_fallback(query, documents, top_k)
 
         scored_docs = []
         for r in results:
@@ -158,6 +158,16 @@ class Reranker:
             f"top score: {scored_docs[0]['rerank_score'] if scored_docs else 'N/A'}"
         )
         return scored_docs
+
+    # ─────────────────────────── 级联兜底：本地重排序 ───────────────────────────
+    def _rerank_local_fallback(self, query, documents, top_k):
+        """百炼重排序不可用（无 key / API 失败）时，级联到本地 CrossEncoder。"""
+        try:
+            local = Reranker(reranker_type="local")
+            return local.rerank(query, documents, top_k)
+        except Exception as e:
+            logger.warning(f"Local reranker fallback also failed: {e}")
+            return self._fallback_sort(documents, top_k)
 
     # ─────────────────────────── 兜底排序 ───────────────────────────
     def _fallback_sort(self, documents, top_k):

@@ -68,33 +68,15 @@ import re
 
 logger = logging.getLogger(__name__)
 
-_EMBEDDING_FN = None
-_EMBEDDING_FAILED = False
-
 # 中英文句末标点（保留标点，拼接后等于原文）
 _SENT_RE = re.compile(r"([。！？!?；;\n]+)")
 
 
 def _get_embedding_fn():
-    """懒加载并缓存 bge-m3 embedding 函数（Ollama 本地服务）。"""
-    global _EMBEDDING_FN, _EMBEDDING_FAILED
-    if _EMBEDDING_FAILED:
-        return None
-    if _EMBEDDING_FN is not None:
-        return _EMBEDDING_FN
-    try:
-        from langchain_ollama import OllamaEmbeddings
-        from app.config.settings import settings as _settings
+    """复用全局统一的 bge-m3 embedding 单例（见 app.core.rag.embeddings）。"""
+    from app.core.rag.embeddings import get_embedding_fn
 
-        _EMBEDDING_FN = OllamaEmbeddings(
-            model=_settings.EMBEDDING_MODEL,
-            base_url=_settings.OLLAMA_BASE_URL,
-        )
-    except Exception as e:  # Ollama 未启动 / 模型未拉取 → 标记失败，后续直接回退
-        logger.warning(f"Semantic highlight embedding unavailable: {e}")
-        _EMBEDDING_FAILED = True
-        _EMBEDDING_FN = None
-    return _EMBEDDING_FN
+    return get_embedding_fn()
 
 
 def _split_sentences(text: str) -> list:
@@ -111,6 +93,69 @@ def _split_sentences(text: str) -> list:
     if buf.strip():
         sentences.append(buf)
     return [s for s in sentences if s.strip()]
+
+
+def _split_sentences_with_spans(text: str) -> list:
+    """切句并返回 [[start, end, sentence], ...]，start/end 为原文绝对偏移，拼接等于原文。
+
+    与 _split_sentences 不同，这里保留每句的偏移，供索引阶段持久化句向量边界。
+    """
+    parts = _SENT_RE.split(text)
+    spans: list = []
+    offset = 0
+    buf = ""
+    buf_start = 0
+    for p in parts:
+        if p and _SENT_RE.match(p):  # 标点分隔符
+            sent = buf + p
+            end = offset + len(p)
+            if sent.strip():
+                spans.append([buf_start, end, sent])
+            buf = ""
+            buf_start = end
+            offset = end
+        else:
+            if buf == "":
+                buf_start = offset
+            buf += p
+            offset += len(p)
+    if buf.strip():
+        spans.append([buf_start, offset, buf])
+    return spans
+
+
+def _merge_spans(spans: list) -> list:
+    spans = sorted(spans)
+    merged: list = []
+    for s, e in spans:
+        if merged and s <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], e)
+        else:
+            merged.append([s, e])
+    return merged
+
+
+def _clip_spans(spans: list, length: int) -> list:
+    """裁剪到 [0, length]，避免截断文本（如 citation 300 字）时偏移越界。"""
+    clipped: list = []
+    for s, e in spans:
+        s = max(0, min(s, length))
+        e = max(0, min(e, length))
+        if e > s:
+            clipped.append([s, e])
+    return clipped
+
+
+def _highlights_from_cached(q_emb, cached: list, threshold: float) -> list:
+    """基于预存句向量 [[start, end, vec], ...] 计算高亮区间（零句子 embed）。"""
+    spans: list = []
+    for item in cached:
+        if len(item) < 3:
+            continue
+        start, end, vec = item[0], item[1], item[2]
+        if _cosine(q_emb, vec) >= threshold:
+            spans.append([start, end])
+    return _merge_spans(spans)
 
 
 def _cosine(a, b) -> float:
@@ -151,11 +196,13 @@ def _semantic_spans(text: str, query: str, q_emb, fn, threshold: float) -> list:
     return merged
 
 
-def compute_semantic_highlights(text: str, query: str, threshold: float = None) -> list:
+def compute_semantic_highlights(text: str, query: str, threshold: float = None, cached_sentences=None) -> list:
     """语义级高亮：用 bge-m3 句向量计算 query 与各句相似度，高亮相关句。
 
     返回 [[start, end], ...] 偏移区间，可直接被前端 HighlightText 复用。
-    embedding 不可用时回退到字面高亮。
+    - cached_sentences: 预存句向量 [[start, end, vec], ...]，提供时只 embed query 一次，
+      句子相似度走内存余弦（方案 B，零句子 Ollama 调用）；为空则实时 embed 句向量。
+    - embedding 不可用时回退到字面高亮。
     """
     if not text or not query:
         return []
@@ -168,16 +215,21 @@ def compute_semantic_highlights(text: str, query: str, threshold: float = None) 
         return compute_highlights(text, query)
     try:
         q_emb = fn.embed_query(query)
-        return _semantic_spans(text, query, q_emb, fn, threshold)
+        if cached_sentences:
+            spans = _highlights_from_cached(q_emb, cached_sentences, threshold)
+        else:
+            spans = _semantic_spans(text, query, q_emb, fn, threshold)
+        return _clip_spans(spans, len(text))
     except Exception as e:
         logger.warning(f"Semantic highlight failed, fallback to lexical: {e}")
         return compute_highlights(text, query)
 
 
-def compute_semantic_highlights_batch(texts: list, query: str, threshold: float = None) -> list:
-    """批量语义高亮（query 仅编码一次，所有句一次性编码），返回与 texts 等长的偏移列表。
+def compute_semantic_highlights_batch(texts: list, query: str, threshold: float = None, cached_sentences_list=None) -> list:
+    """批量语义高亮（query 仅编码一次），返回与 texts 等长的偏移列表。
 
-    用于聊天接口一次性高亮多条引用，避免重复编码 query。
+    用于聊天接口一次性高亮多条引用。cached_sentences_list[i] 为第 i 条文本预存句向量，
+    为 None/空时回退实时 embed。
     """
     if not texts or not query:
         return [[] for _ in texts]
@@ -190,7 +242,15 @@ def compute_semantic_highlights_batch(texts: list, query: str, threshold: float 
         return [compute_highlights(t, query) for t in texts]
     try:
         q_emb = fn.embed_query(query)
-        return [_semantic_spans(t, query, q_emb, fn, threshold) for t in texts]
+        out = []
+        for i, t in enumerate(texts):
+            cached = cached_sentences_list[i] if cached_sentences_list else None
+            if cached:
+                spans = _highlights_from_cached(q_emb, cached, threshold)
+            else:
+                spans = _semantic_spans(t, query, q_emb, fn, threshold)
+            out.append(_clip_spans(spans, len(t)))
+        return out
     except Exception as e:
         logger.warning(f"Batch semantic highlight failed, fallback: {e}")
         return [compute_highlights(t, query) for t in texts]

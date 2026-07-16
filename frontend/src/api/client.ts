@@ -24,6 +24,35 @@ export class ApiError extends Error {
   }
 }
 
+async function tryRefresh(): Promise<boolean> {
+  const refresh = localStorage.getItem(REFRESH_KEY)
+  if (!refresh) return false
+  try {
+    const res = await fetch(`${BASE}/auth/refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: refresh }),
+    })
+    if (!res.ok) {
+      clearTokens()
+      return false
+    }
+    const data: any = await res.json()
+    setTokens(data.access_token, data.refresh_token)
+    return true
+  } catch {
+    clearTokens()
+    return false
+  }
+}
+
+function redirectLogin() {
+  clearTokens()
+  if (location.pathname !== '/login') {
+    location.href = '/login'
+  }
+}
+
 export async function request<T = any>(path: string, options: RequestInit = {}): Promise<T> {
   const url = path.startsWith('http') ? path : `${BASE}${path}`
   const headers: Record<string, string> = {
@@ -37,6 +66,23 @@ export async function request<T = any>(path: string, options: RequestInit = {}):
 
   const res = await fetch(url, { ...options, headers })
   if (!res.ok) {
+    if (res.status === 401) {
+      // access token 失效：尝试用 refresh token 刷新并重试一次
+      const refreshed = await tryRefresh()
+      if (refreshed) {
+        const newToken = getToken()
+        if (newToken) headers['Authorization'] = `Bearer ${newToken}`
+        const res2 = await fetch(url, { ...options, headers })
+        if (res2.ok) {
+          const ct2 = res2.headers.get('content-type') || ''
+          if (ct2.includes('application/json')) return (await res2.json()) as T
+          return (await res2.text()) as unknown as T
+        }
+      }
+      // 刷新失败或重试仍失败 → 跳转登录
+      redirectLogin()
+      throw new ApiError('登录已过期，请重新登录', 401)
+    }
     let msg = `请求失败 (${res.status})`
     try {
       const data = await res.json()

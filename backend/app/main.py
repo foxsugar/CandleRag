@@ -32,6 +32,18 @@ async def lifespan(app: FastAPI):
     logger.info("Starting up...")
     await init_db()
     logger.info("Database tables created/verified.")
+    # 启动健康检查：embedding 客户端（Ollama / bge-m3）是否就绪
+    try:
+        from app.core.rag.embeddings import get_embedding_fn
+        if get_embedding_fn() is None:
+            logger.warning(
+                "⚠️ Embedding client (Ollama/bge-m3) unavailable at startup. "
+                "Retrieval & semantic highlight will be disabled until Ollama is reachable."
+            )
+        else:
+            logger.info("✅ Embedding client (Ollama/bge-m3) ready.")
+    except Exception as e:
+        logger.warning(f"Startup embedding check skipped: {e}")
     yield
     logger.info("Shutting down...")
     await async_engine.dispose()
@@ -88,8 +100,13 @@ app.include_router(ab_router, prefix="/api/v1/ab", tags=["A/B Test"])
 
 @app.get("/api/v1/health")
 async def health_check():
-    logger.info("hea")
-    return {"status": "ok", "version": "1.0.0"}
+    status = {"status": "ok", "version": "1.0.0", "embedding": "unknown"}
+    try:
+        from app.core.rag.embeddings import get_embedding_fn
+        status["embedding"] = "ready" if get_embedding_fn() is not None else "unavailable"
+    except Exception:
+        status["embedding"] = "error"
+    return status
 
 
 if __name__ == '__main__':

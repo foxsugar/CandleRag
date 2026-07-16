@@ -256,15 +256,10 @@ def process_document(self, document_id: str):
                 vector_store = get_vector_store()
                 collection_name = kb.chroma_collection
 
-                from langchain_ollama import OllamaEmbeddings
-                emb_fn = OllamaEmbeddings(
-                    model=settings.EMBEDDING_MODEL,
-                    base_url=settings.OLLAMA_BASE_URL,
-                )
+                from app.core.rag.embeddings import embed_documents
 
                 chroma_ids = []
                 chunk_records = []
-                all_embeddings = []
                 all_documents = []
                 all_metadatas = []
 
@@ -286,16 +281,51 @@ def process_document(self, document_id: str):
                         "chroma_id": chunk_id,
                         "metadata": metadata,
                     })
-
-                    try:
-                        embedding_vec = emb_fn.embed_query(c.text)
-                    except Exception as e:
-                        logger.warning(f"Embedding failed for chunk {i}, using zeros: {e}")
-                        embedding_vec = [0.0] * settings.EMBEDDING_DIMENSION
-
-                    all_embeddings.append(embedding_vec)
                     all_documents.append(c.text)
                     all_metadatas.append(chunk_records[-1]["metadata"])
+
+                # ── 语义高亮预计算（方案 B）：切句 + embed 句向量并持久化 ──
+                # 查询高亮时只 embed query 一次 + 内存余弦，零句子 Ollama 调用。
+                from app.core.rag.highlight import _split_sentences_with_spans
+
+                _flat_sents: list = []
+                _chunk_spans: list = []
+                for _rec in chunk_records:
+                    _spans = _split_sentences_with_spans(_rec["content"])
+                    _chunk_spans.append(_spans)
+                    _flat_sents.extend(s for _, _, s in _spans)
+
+                _sent_vecs = None
+                if _flat_sents:
+                    try:
+                        _sent_vecs = embed_documents(_flat_sents)  # 文档编码，无前缀
+                    except Exception as _e:
+                        logger.warning(f"Sentence embedding precompute failed, skip: {_e}")
+                        _sent_vecs = None
+
+                if _sent_vecs is not None:
+                    _vi = 0
+                    for _rec, _spans in zip(chunk_records, _chunk_spans):
+                        _sents_data = []
+                        for _s, _e, _sent in _spans:
+                            _vec = _sent_vecs[_vi] if _vi < len(_sent_vecs) else None
+                            _vi += 1
+                            if _vec is not None:
+                                _sents_data.append([_s, _e, _vec])
+                        _rec["sentence_embeddings"] = _sents_data
+
+                # 批量生成嵌入（文档不加 bge-m3 前缀，符合最佳实践）；失败逐条兜底
+                try:
+                    all_embeddings = embed_documents(all_documents)
+                except Exception as e:
+                    logger.warning(f"Batch embedding failed, fallback per-chunk: {e}")
+                    all_embeddings = []
+                    for _t in all_documents:
+                        try:
+                            all_embeddings.append(embed_documents([_t])[0])
+                        except Exception as _e2:
+                            logger.warning(f"Embedding failed for a chunk, using zeros: {_e2}")
+                            all_embeddings.append([0.0] * settings.EMBEDDING_DIMENSION)
 
                 # 批量写入 Chroma
                 if chroma_ids:
@@ -318,6 +348,7 @@ def process_document(self, document_id: str):
                         char_count=len(chunk["content"]),
                         chroma_id=chunk["chroma_id"],
                         meta_data=chunk["metadata"],
+                        sentence_embeddings=chunk.get("sentence_embeddings"),
                     )
                     db.add(db_chunk)
 

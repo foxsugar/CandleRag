@@ -2,10 +2,10 @@ from typing import Optional
 from sqlalchemy import String, Text, Integer, Boolean, JSON, DECIMAL
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.models.base import Base, UUIDMixin, TimestampMixin
+from app.db.models.base import Base, SnowflakeMixin, TimestampMixin
 
 
-class AgentConfig(Base, UUIDMixin, TimestampMixin):
+class AgentConfig(Base, SnowflakeMixin, TimestampMixin):
     __tablename__ = "agent_configs"
 
     name: Mapped[str] = mapped_column(String(200), nullable=False)

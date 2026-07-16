@@ -6,7 +6,7 @@ USE rag_agent;
 -- 知识库表
 
 CREATE TABLE IF NOT EXISTS knowledge_bases (
-    id VARCHAR(36) NOT NULL PRIMARY KEY,
+    id VARCHAR(20) NOT NULL PRIMARY KEY,
     name VARCHAR(200) NOT NULL,
     description TEXT,
     embedding_model VARCHAR(100) NOT NULL DEFAULT 'bge-m3',
@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS knowledge_bases (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS users (
-    id VARCHAR(36) NOT NULL PRIMARY KEY,
+    id VARCHAR(20) NOT NULL PRIMARY KEY,
     username VARCHAR(50) NOT NULL,
     email VARCHAR(200) NOT NULL,
     hashed_password VARCHAR(255) NOT NULL,
@@ -36,9 +36,9 @@ CREATE TABLE IF NOT EXISTS users (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS conversations (
-    id VARCHAR(36) NOT NULL PRIMARY KEY,
+    id VARCHAR(20) NOT NULL PRIMARY KEY,
     title VARCHAR(200) NOT NULL DEFAULT '新对话',
-    kb_id VARCHAR(36),
+    kb_id VARCHAR(20),
     agent_config JSON,
     message_count INT NOT NULL DEFAULT 0,
     token_count INT NOT NULL DEFAULT 0,
@@ -51,8 +51,8 @@ CREATE TABLE IF NOT EXISTS conversations (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS messages (
-    id VARCHAR(36) NOT NULL PRIMARY KEY,
-    conversation_id VARCHAR(36) NOT NULL,
+    id VARCHAR(20) NOT NULL PRIMARY KEY,
+    conversation_id VARCHAR(20) NOT NULL,
     role ENUM('user','assistant','system','tool') NOT NULL,
     content LONGTEXT,
     agent_trace JSON,
@@ -70,9 +70,9 @@ CREATE TABLE IF NOT EXISTS messages (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS message_feedback (
-    id VARCHAR(36) NOT NULL PRIMARY KEY,
-    message_id VARCHAR(36) NOT NULL,
-    user_id VARCHAR(36),
+    id VARCHAR(20) NOT NULL PRIMARY KEY,
+    message_id VARCHAR(20) NOT NULL,
+    user_id VARCHAR(20),
     rating INT NOT NULL DEFAULT 3,
     category VARCHAR(50),
     comment TEXT,
@@ -87,9 +87,9 @@ CREATE TABLE IF NOT EXISTS message_feedback (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS knowledge_annotations (
-    id VARCHAR(36) NOT NULL PRIMARY KEY,
-    kb_id VARCHAR(36) NOT NULL,
-    user_id VARCHAR(36),
+    id VARCHAR(20) NOT NULL PRIMARY KEY,
+    kb_id VARCHAR(20) NOT NULL,
+    user_id VARCHAR(20),
     question VARCHAR(1000) NOT NULL,
     expected_answer TEXT,
     actual_answer TEXT,
@@ -108,8 +108,8 @@ CREATE TABLE IF NOT EXISTS knowledge_annotations (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS documents (
-    id VARCHAR(36) NOT NULL PRIMARY KEY,
-    kb_id VARCHAR(36) NOT NULL,
+    id VARCHAR(20) NOT NULL PRIMARY KEY,
+    kb_id VARCHAR(20) NOT NULL,
     filename VARCHAR(255) NOT NULL,
     file_type VARCHAR(50) NOT NULL,
     file_size BIGINT NOT NULL DEFAULT 0,
@@ -128,14 +128,15 @@ CREATE TABLE IF NOT EXISTS documents (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS document_chunks (
-    id VARCHAR(36) NOT NULL PRIMARY KEY,
-    document_id VARCHAR(36) NOT NULL,
-    kb_id VARCHAR(36) NOT NULL,
+    id VARCHAR(20) NOT NULL PRIMARY KEY,
+    document_id VARCHAR(20) NOT NULL,
+    kb_id VARCHAR(20) NOT NULL,
     chunk_index INT NOT NULL,
     content LONGTEXT NOT NULL,
     char_count INT NOT NULL DEFAULT 0,
     chroma_id VARCHAR(255),
     metadata JSON,
+    sentence_embeddings JSON,
     created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     INDEX idx_document_id (document_id),
     INDEX idx_kb_id (kb_id),
@@ -145,7 +146,7 @@ CREATE TABLE IF NOT EXISTS document_chunks (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS agent_configs (
-    id VARCHAR(36) NOT NULL PRIMARY KEY,
+    id VARCHAR(20) NOT NULL PRIMARY KEY,
     name VARCHAR(200) NOT NULL,
     description TEXT,
     model_name VARCHAR(100) NOT NULL DEFAULT 'gpt-4o-mini',
@@ -159,10 +160,10 @@ CREATE TABLE IF NOT EXISTS agent_configs (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS evaluation_datasets (
-    id VARCHAR(36) NOT NULL PRIMARY KEY,
+    id VARCHAR(20) NOT NULL PRIMARY KEY,
     name VARCHAR(200) NOT NULL,
     description TEXT,
-    kb_id VARCHAR(36),
+    kb_id VARCHAR(20),
     case_count INT NOT NULL DEFAULT 0,
     created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
@@ -171,8 +172,8 @@ CREATE TABLE IF NOT EXISTS evaluation_datasets (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS evaluation_cases (
-    id VARCHAR(36) NOT NULL PRIMARY KEY,
-    dataset_id VARCHAR(36) NOT NULL,
+    id VARCHAR(20) NOT NULL PRIMARY KEY,
+    dataset_id VARCHAR(20) NOT NULL,
     question TEXT NOT NULL,
     reference TEXT,
     source VARCHAR(20) NOT NULL DEFAULT 'manual',
@@ -183,9 +184,9 @@ CREATE TABLE IF NOT EXISTS evaluation_cases (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS evaluation_runs (
-    id VARCHAR(36) NOT NULL PRIMARY KEY,
-    dataset_id VARCHAR(36),
-    kb_id VARCHAR(36),
+    id VARCHAR(20) NOT NULL PRIMARY KEY,
+    dataset_id VARCHAR(20),
+    kb_id VARCHAR(20),
     model VARCHAR(100) NOT NULL,
     source VARCHAR(20) NOT NULL DEFAULT 'dataset',
     params JSON,
@@ -203,9 +204,9 @@ CREATE TABLE IF NOT EXISTS evaluation_runs (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS evaluation_results (
-    id VARCHAR(36) NOT NULL PRIMARY KEY,
-    run_id VARCHAR(36) NOT NULL,
-    case_id VARCHAR(36),
+    id VARCHAR(20) NOT NULL PRIMARY KEY,
+    run_id VARCHAR(20) NOT NULL,
+    case_id VARCHAR(20),
     question TEXT NOT NULL,
     answer TEXT,
     contexts JSON,
@@ -226,10 +227,10 @@ CREATE TABLE IF NOT EXISTS evaluation_results (
 -- A/B 测试框架表（Phase 5: 高级演进）
 
 CREATE TABLE IF NOT EXISTS ab_experiments (
-    id VARCHAR(36) NOT NULL PRIMARY KEY,
+    id VARCHAR(20) NOT NULL PRIMARY KEY,
     name VARCHAR(200) NOT NULL,
     description TEXT,
-    kb_id VARCHAR(36),
+    kb_id VARCHAR(20),
     status ENUM('draft','active','paused','completed') NOT NULL DEFAULT 'draft',
     traffic_allocation INT NOT NULL DEFAULT 100,
     metric VARCHAR(50) NOT NULL DEFAULT 'faithfulness',
@@ -240,8 +241,8 @@ CREATE TABLE IF NOT EXISTS ab_experiments (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS ab_variants (
-    id VARCHAR(36) NOT NULL PRIMARY KEY,
-    experiment_id VARCHAR(36) NOT NULL,
+    id VARCHAR(20) NOT NULL PRIMARY KEY,
+    experiment_id VARCHAR(20) NOT NULL,
     name VARCHAR(200) NOT NULL,
     description TEXT,
     is_control TINYINT(1) NOT NULL DEFAULT 0,
@@ -254,9 +255,9 @@ CREATE TABLE IF NOT EXISTS ab_variants (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS ab_assignments (
-    id VARCHAR(36) NOT NULL PRIMARY KEY,
-    experiment_id VARCHAR(36) NOT NULL,
-    variant_id VARCHAR(36) NOT NULL,
+    id VARCHAR(20) NOT NULL PRIMARY KEY,
+    experiment_id VARCHAR(20) NOT NULL,
+    variant_id VARCHAR(20) NOT NULL,
     bucket_key VARCHAR(128) NOT NULL,
     created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
@@ -268,12 +269,12 @@ CREATE TABLE IF NOT EXISTS ab_assignments (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS ab_events (
-    id VARCHAR(36) NOT NULL PRIMARY KEY,
-    experiment_id VARCHAR(36) NOT NULL,
-    variant_id VARCHAR(36) NOT NULL,
+    id VARCHAR(20) NOT NULL PRIMARY KEY,
+    experiment_id VARCHAR(20) NOT NULL,
+    variant_id VARCHAR(20) NOT NULL,
     event_type VARCHAR(50) NOT NULL DEFAULT 'response',
-    message_id VARCHAR(36),
-    conversation_id VARCHAR(36),
+    message_id VARCHAR(20),
+    conversation_id VARCHAR(20),
     latency_ms INT NOT NULL DEFAULT 0,
     tokens_input INT NOT NULL DEFAULT 0,
     tokens_output INT NOT NULL DEFAULT 0,

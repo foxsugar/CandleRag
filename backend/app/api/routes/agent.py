@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_db
+from app.api.deps import get_db, require_user
 from app.db.models.agent_config import AgentConfig
 from app.schemas.chat import (
     AgentConfigCreate,
@@ -16,7 +16,7 @@ from app.schemas.chat import (
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_user)])
 
 
 # ========== Agent 配置 CRUD ==========

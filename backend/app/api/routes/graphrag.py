@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_db, get_current_user
+from app.api.deps import get_db, get_current_user, require_user
 from app.db.models.knowledge import KnowledgeBase
 from app.core.graphrag.store import get_graph_store
 from app.core.graphrag.retriever import graph_augmented_search
@@ -19,7 +19,7 @@ from app.config.settings import settings
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_user)])
 
 
 @router.post("/{kb_id}/build")
@@ -93,11 +93,10 @@ async def graph_query(
     if not store.exists(collection):
         raise HTTPException(status_code=400, detail="该知识库尚未构建图谱，请先调用 /build")
 
-    from langchain_ollama import OllamaEmbeddings
     import asyncio
+    from app.core.rag.embeddings import embed_query
     try:
-        embedding_fn = OllamaEmbeddings(model=settings.EMBEDDING_MODEL, base_url=settings.OLLAMA_BASE_URL)
-        emb = await asyncio.to_thread(embedding_fn.embed_query, question)
+        emb = await asyncio.to_thread(embed_query, question)
         from app.db.vector_store import get_vector_store
         vs = get_vector_store()
 

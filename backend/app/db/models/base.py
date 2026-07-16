@@ -1,8 +1,9 @@
 from datetime import datetime
-from uuid import uuid4
 
-from sqlalchemy import DateTime, func
+from sqlalchemy import DateTime, String, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from app.core.snowflake import next_id_str
 
 
 class Base(DeclarativeBase):
@@ -18,7 +19,7 @@ class TimestampMixin:
     )
 
 
-class UUIDMixin:
+class SnowflakeMixin:
     id: Mapped[str] = mapped_column(
-        primary_key=True, default=lambda: str(uuid4())
+        String(20), primary_key=True, default=lambda: next_id_str()
     )

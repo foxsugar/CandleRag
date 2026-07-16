@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, 
 from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_db, get_vector_store
+from app.api.deps import get_db, get_vector_store, require_user
 from app.db.vector_store import VectorStoreManager
 from app.db.models.document import DocumentStatus
 from app.schemas.document import DocumentResponse, DocumentListResponse
@@ -21,7 +21,7 @@ from app.tasks.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_user)])
 
 # Phase 3: 支持图片文件类型
 ALLOWED_EXTENSIONS = {".pdf", ".docx", ".doc", ".txt", ".md", ".csv", ".png", ".jpg", ".jpeg", ".webp", ".bmp"}
@@ -204,9 +204,11 @@ async def get_chunk_full(
         raise HTTPException(status_code=404, detail="片段不存在")
     content = chunk.content or ""
     meta = chunk.meta_data or {}
-    # 语义级高亮（bge-m3 句向量）；无 q 时不计算
+    # 语义级高亮（bge-m3 句向量）；无 q 时不计算。优先用索引预存的句向量（零句子 embed）
     if q:
-        highlights = await asyncio.to_thread(compute_semantic_highlights, content, q)
+        highlights = await asyncio.to_thread(
+            compute_semantic_highlights, content, q, None, chunk.sentence_embeddings
+        )
     else:
         highlights = []
     return {

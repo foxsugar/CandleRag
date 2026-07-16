@@ -2,7 +2,7 @@ from typing import Optional
 from sqlalchemy import String, Text, Integer, BigInteger, Enum, ForeignKey, JSON
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.models.base import Base, UUIDMixin, TimestampMixin
+from app.db.models.base import Base, SnowflakeMixin, TimestampMixin
 import enum
 
 
@@ -13,11 +13,11 @@ class DocumentStatus(str, enum.Enum):
     failed = "failed"
 
 
-class Document(Base, UUIDMixin, TimestampMixin):
+class Document(Base, SnowflakeMixin, TimestampMixin):
     __tablename__ = "documents"
 
     kb_id: Mapped[str] = mapped_column(
-        String(36), ForeignKey("knowledge_bases.id", ondelete="CASCADE"), nullable=False
+        String(20), ForeignKey("knowledge_bases.id", ondelete="CASCADE"), nullable=False
     )
     filename: Mapped[str] = mapped_column(String(255), nullable=False)
     file_type: Mapped[str] = mapped_column(String(50), nullable=False)

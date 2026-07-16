@@ -9,14 +9,14 @@ from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_db
+from app.api.deps import get_db, require_user
 from app.db.models.document import Document, DocumentStatus
 from app.db.models.document_chunk import DocumentChunk
 from app.config.settings import settings
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_user)])
 
 # 确保导出目录存在
 os.makedirs(settings.EXPORT_TEMP_DIR, exist_ok=True)

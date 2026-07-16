@@ -2,7 +2,7 @@ from typing import Optional
 from sqlalchemy import String, Integer, Text, ForeignKey, JSON, Enum as SAEnum
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.models.base import Base, UUIDMixin, TimestampMixin
+from app.db.models.base import Base, SnowflakeMixin, TimestampMixin
 import enum
 
 
@@ -22,15 +22,15 @@ class FeedbackCategory(str, enum.Enum):
     other = "other"                 # 其他
 
 
-class MessageFeedback(Base, UUIDMixin, TimestampMixin):
+class MessageFeedback(Base, SnowflakeMixin, TimestampMixin):
     """消息反馈模型 (Phase 4: 用户反馈收集)"""
     __tablename__ = "message_feedback"
 
     message_id: Mapped[str] = mapped_column(
-        String(36), ForeignKey("messages.id", ondelete="CASCADE"), nullable=False, index=True
+        String(20), ForeignKey("messages.id", ondelete="CASCADE"), nullable=False, index=True
     )
     user_id: Mapped[Optional[str]] = mapped_column(
-        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+        String(20), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     rating: Mapped[int] = mapped_column(Integer, nullable=False, default=3)
     category: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
@@ -38,15 +38,15 @@ class MessageFeedback(Base, UUIDMixin, TimestampMixin):
     meta_data: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
 
 
-class KnowledgeAnnotation(Base, UUIDMixin, TimestampMixin):
+class KnowledgeAnnotation(Base, SnowflakeMixin, TimestampMixin):
     """知识库标注模型 (Phase 4: 知识库测试与标注)"""
     __tablename__ = "knowledge_annotations"
 
     kb_id: Mapped[str] = mapped_column(
-        String(36), ForeignKey("knowledge_bases.id", ondelete="CASCADE"), nullable=False, index=True
+        String(20), ForeignKey("knowledge_bases.id", ondelete="CASCADE"), nullable=False, index=True
     )
     user_id: Mapped[Optional[str]] = mapped_column(
-        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+        String(20), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     question: Mapped[str] = mapped_column(String(1000), nullable=False)
     expected_answer: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

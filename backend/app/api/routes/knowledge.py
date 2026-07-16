@@ -5,14 +5,14 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_db, get_vector_store
+from app.api.deps import get_db, get_vector_store, require_user
 from app.db.vector_store import VectorStoreManager
 from app.schemas.knowledge import KnowledgeCreate, KnowledgeUpdate, KnowledgeResponse
 from app.services.knowledge_service import KnowledgeService
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_user)])
 
 
 def _kb_to_response(kb) -> KnowledgeResponse:
