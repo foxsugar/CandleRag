@@ -152,8 +152,19 @@ async def _call_llm_structured(
 
 async def router_node(state: AgentState) -> dict:
     """查询路由节点：判断策略"""
+    system_prompt = ROUTER_SYSTEM_PROMPT
+    # 若用户已挂载知识库，优先基于知识库检索作答（除非是纯闲聊/问候）
+    if state.get("collection_name"):
+        system_prompt += (
+            "\n\n重要：用户已指定一个知识库（collection_name 非空），"
+            "其意图是希望基于该知识库中的文档来回答问题。"
+            "因此请优先选择 retrieve 从该知识库中检索相关文档；"
+            "只有当问题明显是与知识库主题无关的纯闲聊、问候或自我介绍"
+            "（如“你好”、“你是谁”、“讲个笑话”）时，才选择 direct。"
+            "像“甘草的作用”这类事实/知识性问题，即使看似常识，也应 retrieve 以依据文档作答。"
+        )
     messages = [
-        {"role": "system", "content": ROUTER_SYSTEM_PROMPT},
+        {"role": "system", "content": system_prompt},
         {"role": "user", "content": f"用户问题：{state['question']}"},
     ]
 
@@ -291,12 +302,21 @@ async def retriever_node(state: AgentState) -> dict:
                     k=k,
                 )
         else:
-            results = await asyncio.to_thread(
-                vector_store.similarity_search,
-                collection_name=collection_name,
-                query_embedding=embedding,
-                k=k,
-            )
+            if settings.HYBRID_ENABLED and embedding_fn is not None:
+                # 混合检索：向量 + BM25 稀疏召回融合，提升精确匹配类查询召回
+                results = await asyncio.to_thread(
+                    retriever.hybrid_search,
+                    collection_name=collection_name,
+                    query=query,
+                    k=k,
+                )
+            else:
+                results = await asyncio.to_thread(
+                    vector_store.similarity_search,
+                    collection_name=collection_name,
+                    query_embedding=embedding,
+                    k=k,
+                )
 
         # Phase 3: 重排序（百炼 API 或本地 CrossEncoder，由 RERANKER_TYPE 决定）
         if results and settings.RERANKER_ENABLED:
@@ -407,6 +427,7 @@ async def generator_node(state: AgentState) -> dict:
     docs = state.get("filtered_documents") or state.get("documents", [])
     question = state["question"]
 
+    web_citations = []
     # Phase 3: 使用滑动窗口压缩构建上下文
     if docs:
         context = compress_context_sliding_window(
@@ -417,6 +438,26 @@ async def generator_node(state: AgentState) -> dict:
             stride=settings.CONTEXT_SLIDING_WINDOW_STRIDE,
         )
         system_msg = f"{GENERATOR_SYSTEM_PROMPT}\n\n知识库文档：\n{context}"
+    elif state.get("needs_web_search"):
+        # P1-3/4: 知识库无相关内容且允许联网 → 联网检索补充上下文
+        try:
+            from app.core.rag.web_search import web_search as _ws, format_web_context
+            web_results = await _ws(question)
+            if web_results:
+                context = format_web_context(web_results)
+                web_citations = [
+                    {"chunk_id": r.get("url", f"web_{i}"), "content": (r.get("snippet") or "")[:200],
+                     "document": r.get("title", "网页结果"), "url": r.get("url", ""),
+                     "page": None, "score": None}
+                    for i, r in enumerate(web_results)
+                ]
+                system_msg = f"{GENERATOR_SYSTEM_PROMPT}\n\n网络检索结果：\n{context}"
+                logger.info(f"Agent generator: 联网检索 {len(web_results)} 条补充上下文")
+            else:
+                system_msg = "你是一个智能问答助手。请根据你的知识回答用户问题。如果没有足够信息，请诚实说明。"
+        except Exception as e:
+            logger.warning(f"Agent 联网检索失败: {e}")
+            system_msg = "你是一个智能问答助手。请根据你的知识回答用户问题。如果没有足够信息，请诚实说明。"
     else:
         system_msg = "你是一个智能问答助手。请根据你的知识回答用户问题。如果没有足够信息，请诚实说明。"
 
@@ -469,6 +510,7 @@ async def generator_node(state: AgentState) -> dict:
             "page": meta.get("page", meta.get("page_num")),
             "score": round(1 - doc.get("distance", 0), 4),
         })
+    citations.extend(web_citations)
 
     thought = {
         "step": "Answer Generator",

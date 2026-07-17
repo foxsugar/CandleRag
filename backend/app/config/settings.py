@@ -161,6 +161,54 @@ class Settings(BaseSettings):
     MEMORY_INJECT_TOP_K: int = 10               # 注入 prompt 的记忆条数
     MEMORY_DEFAULT_IMPORTANCE: float = 0.5      # 新记忆默认重要度
 
+    # ── 混合检索（向量 + BM25 稀疏 + 融合）──
+    # 纯向量检索对专有名词、ID、代码片段、精确匹配类问题召回较差；
+    # 混合检索叠加 BM25 稀疏召回并用 RRF/加权融合，显著提升这类查询的命中率。
+    HYBRID_ENABLED: bool = True                 # 是否启用混合检索（关闭则回退纯向量）
+    HYBRID_USE_RRF: bool = True                 # True=RRF 融合；False=加权融合（需归一化）
+    HYBRID_VECTOR_WEIGHT: float = 0.6           # 加权融合时向量召回权重
+    HYBRID_LEXICAL_WEIGHT: float = 0.4          # 加权融合时 BM25 召回权重
+    HYBRID_RRF_K: int = 60                      # RRF 常数（默认 60）
+    HYBRID_CANDIDATES_MULT: int = 2             # 向量/BM25 候选数 = k * 该倍数（供重排序）
+
+    # ── P1-3: 真实 Web 搜索（打通 web 策略 / Corrective RAG 联网兜底）──
+    # 后端类型：tavily（需 TAVILY_API_KEY）| searxng（需 SEARXNG_URL，自托管免费）
+    WEB_SEARCH_ENABLED: bool = False
+    WEB_SEARCH_PROVIDER: str = "tavily"
+    TAVILY_API_KEY: str = ""
+    SEARXNG_URL: str = "http://localhost:8080"
+    WEB_SEARCH_MAX_RESULTS: int = 5
+
+    # ── P1-4: Corrective RAG（检索置信度分级 + 拒答/联网护栏）──
+    CORRECTIVE_ENABLED: bool = True
+    CORRECTIVE_MIN_RERANK_SCORE: float = 0.05   # 置信度低于该值视为低质量检索
+    CORRECTIVE_USE_LLM_GRADE: bool = True        # 是否用 LLM 对 top 文档做相关性评分
+
+    # ── P1-5: 生成后忠实度（faithfulness）校验 ──
+    FAITHFULNESS_ENABLED: bool = True
+    FAITHFULNESS_MIN_SCORE: float = 0.5          # 低于该分视为不忠实，附警告
+
+    # ── P2-6: 语义缓存（相同/近似问题复用检索+生成结果）──
+    SEMANTIC_CACHE_ENABLED: bool = True         # 关闭则每次都走完整检索+LLM
+    SEMANTIC_CACHE_SIMILARITY: float = 0.96     # 余弦相似度 >= 该值视为命中缓存
+    SEMANTIC_CACHE_TTL: int = 3600              # 缓存条目存活秒数（默认 1h）
+    SEMANTIC_CACHE_MAX_ENTRIES: int = 500       # 进程内最大缓存条目（Redis 不在此限）
+    SEMANTIC_CACHE_USE_REDIS: bool = True       # 是否用 Redis 做跨进程共享缓存
+
+    # ── P2-7: 跨知识库全局检索 ──
+    CROSS_KB_ENABLED: bool = True               # 是否允许一次查询搜多个知识库
+
+    # ── P2-8: 对话级长期摘要记忆 ──
+    CONV_SUMMARY_ENABLED: bool = True           # 将长对话压缩为摘要注入后续 prompt
+    CONV_SUMMARY_MODEL: str = "openai/qwen-turbo"  # 摘要用轻量模型（省成本）
+    CONV_SUMMARY_TRIGGER_ROUNDS: int = 4        # 每 N 轮对话后触发一次摘要更新
+    CONV_SUMMARY_MAX_TOKENS: int = 800          # 摘要最大长度（token 估算）
+
+    # ── P2-10: 更多 ingestion 来源（网页 URL 抓取）──
+    URL_INGEST_ENABLED: bool = True
+    URL_INGEST_TIMEOUT: float = 15.0            # 抓取超时（秒）
+    URL_INGEST_MAX_CHARS: int = 200000          # 单页提取文本上限（约 200k 字符）
+
     # ── 雪花算法 ID 生成 ──
     # 多实例部署时，必须为每个节点分配不同的 worker_id / datacenter_id（0~31），
     # 否则同一毫秒内不同节点可能生成重复 ID。

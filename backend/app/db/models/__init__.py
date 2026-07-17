@@ -22,6 +22,8 @@ from app.db.models.ab_test import (
     ABEvent,
     ExperimentStatus,
 )
+from app.db.models.kb_member import KBMember
+from app.db.models.kb_share import KBShare
 
 __all__ = [
     "Base",
@@ -45,4 +47,6 @@ __all__ = [
     "ABAssignment",
     "ABEvent",
     "ExperimentStatus",
+    "KBMember",
+    "KBShare",
 ]

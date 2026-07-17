@@ -47,3 +47,14 @@ langchain-openai>=0.2.0,<0.3.0    # 将 LiteLLM 兼容端点包装为 ragas 可�
 # ── Phase 5 新增依赖：GraphRAG 知识图谱 ──
 networkx>=3.0                     # 知识图谱存储与遍历
 
+# ── 混合检索（向量 + BM25 稀疏 + RRF 融合）──
+rank_bm25>=0.2.2                  # BM25 稀疏召回算法
+jieba>=0.42.1                     # 中文分词（BM25 语料/查询分词）
+
+# ── P2-11: 自动化测试（开发依赖）──
+pytest>=8.0.0
+pytest-asyncio>=0.23.0
+# 网页正文提取（P2-10 URL 摄取，可选；缺失时回退 BeautifulSoup/正则）
+trafilatura>=1.6.0
+beautifulsoup4>=4.12.0
+

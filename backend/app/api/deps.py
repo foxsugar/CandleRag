@@ -1,5 +1,6 @@
 """依赖注入模块 (Phase 4: 添加用户认证相关依赖)"""
 import logging
+from typing import Optional
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -77,3 +78,38 @@ async def require_superuser(current_user: User = Depends(require_user)) -> User:
     if not current_user.is_superuser:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="需要管理员权限")
     return current_user
+
+
+# ── P2-9 KB 协作 / 权限 ──
+from app.services.kb_collaboration_service import KBCollaborationService
+
+
+def require_kb_role(min_role: str = "viewer"):
+    """依赖工厂：检查当前登录用户对指定知识库是否具备 >= min_role 的权限。
+
+    用法：``Depends(require_kb_role("admin"))``。路径参数 ``kb_id`` 与查询参数
+    ``share_token`` 由 FastAPI 自动注入。超级管理员始终放行；若该库无成员记录
+    （legacy 公开库），已登录用户即视为有权。
+    """
+
+    async def checker(
+        kb_id: str,
+        share_token: Optional[str] = None,
+        db: AsyncSession = Depends(get_db),
+        user: User = Depends(require_user),
+    ) -> User:
+        svc = KBCollaborationService(db)
+        ok = await svc.has_access(
+            kb_id,
+            user.id,
+            min_role=min_role,
+            share_token=share_token,
+            superuser=user.is_superuser,
+        )
+        if not ok:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="无权访问该知识库"
+            )
+        return user
+
+    return checker

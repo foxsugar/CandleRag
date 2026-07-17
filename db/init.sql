@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS conversations (
     title VARCHAR(200) NOT NULL DEFAULT '新对话',
     kb_id VARCHAR(20),
     agent_config JSON,
+    summary TEXT,
     message_count INT NOT NULL DEFAULT 0,
     token_count INT NOT NULL DEFAULT 0,
     is_active TINYINT(1) NOT NULL DEFAULT 1,
@@ -269,6 +270,36 @@ CREATE TABLE IF NOT EXISTS ab_assignments (
     FOREIGN KEY (variant_id) REFERENCES ab_variants(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- P2-9 KB 协作：成员表（角色权限）
+CREATE TABLE IF NOT EXISTS kb_members (
+    id VARCHAR(20) NOT NULL PRIMARY KEY,
+    kb_id VARCHAR(20) NOT NULL,
+    user_id VARCHAR(20) NOT NULL,
+    role VARCHAR(20) NOT NULL DEFAULT 'viewer',
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    INDEX idx_kb_id (kb_id),
+    INDEX idx_user_id (user_id),
+    UNIQUE KEY uq_kb_user (kb_id, user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- P2-9 KB 协作：分享链接表
+CREATE TABLE IF NOT EXISTS kb_shares (
+    id VARCHAR(20) NOT NULL PRIMARY KEY,
+    kb_id VARCHAR(20) NOT NULL,
+    token VARCHAR(64) NOT NULL,
+    permission VARCHAR(20) NOT NULL DEFAULT 'view',
+    created_by VARCHAR(20) NOT NULL,
+    expires_at DATETIME(3),
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    UNIQUE KEY uq_token (token),
+    INDEX idx_kb_id (kb_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+
+
+
 -- 用户长期记忆表（从对话中抽取的事实/偏好，按用户隔离，跨会话沉淀）
 -- mem_key：主题键（如 name / occupation），用于同类事实的确定性覆盖（upsert）。
 --          为空表示无法归类的事实，按 content 归一化去重。
@@ -312,5 +343,62 @@ CREATE TABLE IF NOT EXISTS ab_events (
     FOREIGN KEY (experiment_id) REFERENCES ab_experiments(id) ON DELETE CASCADE,
     FOREIGN KEY (variant_id) REFERENCES ab_variants(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- P2-9 KB 协作：成员表（角色权限）
+CREATE TABLE IF NOT EXISTS kb_members (
+    id VARCHAR(20) NOT NULL PRIMARY KEY,
+    kb_id VARCHAR(20) NOT NULL,
+    user_id VARCHAR(20) NOT NULL,
+    role VARCHAR(20) NOT NULL DEFAULT 'viewer',
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    INDEX idx_kb_id (kb_id),
+    INDEX idx_user_id (user_id),
+    UNIQUE KEY uq_kb_user (kb_id, user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- P2-9 KB 协作：分享链接表
+CREATE TABLE IF NOT EXISTS kb_shares (
+    id VARCHAR(20) NOT NULL PRIMARY KEY,
+    kb_id VARCHAR(20) NOT NULL,
+    token VARCHAR(64) NOT NULL,
+    permission VARCHAR(20) NOT NULL DEFAULT 'view',
+    created_by VARCHAR(20) NOT NULL,
+    expires_at DATETIME(3),
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    UNIQUE KEY uq_token (token),
+    INDEX idx_kb_id (kb_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- P2-9 KB 协作：成员表（角色权限）
+CREATE TABLE IF NOT EXISTS kb_members (
+    id VARCHAR(20) NOT NULL PRIMARY KEY,
+    kb_id VARCHAR(20) NOT NULL,
+    user_id VARCHAR(20) NOT NULL,
+    role VARCHAR(20) NOT NULL DEFAULT 'viewer',
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    INDEX idx_kb_id (kb_id),
+    INDEX idx_user_id (user_id),
+    UNIQUE KEY uq_kb_user (kb_id, user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- P2-9 KB 协作：分享链接表
+CREATE TABLE IF NOT EXISTS kb_shares (
+    id VARCHAR(20) NOT NULL PRIMARY KEY,
+    kb_id VARCHAR(20) NOT NULL,
+    token VARCHAR(64) NOT NULL,
+    permission VARCHAR(20) NOT NULL DEFAULT 'view',
+    created_by VARCHAR(20) NOT NULL,
+    expires_at DATETIME(3),
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    UNIQUE KEY uq_token (token),
+    INDEX idx_kb_id (kb_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+
+
 
 

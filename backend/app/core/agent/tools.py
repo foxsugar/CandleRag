@@ -4,6 +4,8 @@ from typing import Optional
 
 from langchain_core.tools import tool
 
+from app.core.rag.web_search import web_search as _web_search, format_web_context
+
 logger = logging.getLogger(__name__)
 
 
@@ -18,11 +20,19 @@ def create_retriever_tool(retriever, collection_name: str):
             query: 要搜索的查询文本
         """
         try:
-            docs = retriever.similarity_search(
-                collection_name=collection_name,
-                query=query,
-                k=5,
-            )
+            # 优先使用混合检索（向量 + BM25 融合），否则回退纯向量
+            if hasattr(retriever, "hybrid_search"):
+                docs = retriever.hybrid_search(
+                    collection_name=collection_name,
+                    query=query,
+                    k=5,
+                )
+            else:
+                docs = retriever.similarity_search(
+                    collection_name=collection_name,
+                    query=query,
+                    k=5,
+                )
             if not docs:
                 return "未找到相关文档。"
             parts = []
@@ -40,16 +50,22 @@ def create_retriever_tool(retriever, collection_name: str):
 
 
 @tool
-def web_search(query: str) -> str:
-    """执行网络搜索（Phase 2 预留，返回提示）。
+async def web_search(query: str) -> str:
+    """执行网络搜索，返回与查询相关的网页摘要。
+
+    适用于需要最新资讯、实时数据或知识库未覆盖的通用知识。
 
     Args:
         query: 搜索查询
     """
-    return (
-        f"[Web Search 暂未启用] 已记录搜索请求：「{query}」。"
-        "网络搜索功能将在下一阶段接入。"
-    )
+    results = await _web_search(query)
+
+    if not results:
+        return "（网络搜索未返回结果，可能未配置搜索服务或网络不可用。）"
+
+    ctx = format_web_context(results)
+    srcs = "；".join(r.get("url", "") for r in results if r.get("url"))
+    return f"网络搜索结果：\n{ctx}\n\n来源：{srcs}"
 
 
 # 默认工具集

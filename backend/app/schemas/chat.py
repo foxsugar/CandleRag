@@ -13,6 +13,11 @@ class AgentConfigSchema(BaseModel):
 class ChatRequest(BaseModel):
     conversation_id: Optional[str] = None
     kb_id: Optional[str] = None
+    # ── P2-7: 跨知识库全局检索 ──
+    # 传入 kb_ids 则跨这些知识库检索；search_all=True 则检索当前用户所有知识库。
+    # 二者都未传时退化为单库（kb_id）。
+    kb_ids: Optional[List[str]] = None
+    search_all: bool = False
     message: str = Field(..., min_length=1, max_length=10000)
     model: str = "openai/deepseek-v3"
     temperature: float = 0.7
@@ -23,6 +28,8 @@ class ChatRequest(BaseModel):
     strategy: Optional[str] = None
     # A/B 测试稳定分配键（不传则使用 conversation_id 或匿名随机）
     ab_bucket_key: Optional[str] = None
+    # ── P2-9: 通过分享链接访问知识库时携带的 token ──
+    kb_share_token: Optional[str] = None
 
 
 class Citation(BaseModel):

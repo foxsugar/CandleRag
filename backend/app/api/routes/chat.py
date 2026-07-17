@@ -27,6 +27,18 @@ from app.core.rag.context_builder import build_context, build_rag_prompt, compre
 from app.core.rag.retriever import ChromaRetriever
 from app.core.rag.adaptive import classify_query, select_strategy
 from app.core.rag.highlight import compute_highlights, compute_semantic_highlights_batch
+from app.core.rag.web_search import (
+    web_search as run_web_search,
+    format_web_context,
+    web_results_to_citations,
+)
+from app.core.rag import reliability
+from app.core.rag.semantic_cache import get_semantic_cache
+from app.core.rag.embeddings import embed_query
+from app.core.memory.conversation_summary import (
+    get_conversation_summary,
+    maybe_update_summary,
+)
 from app.core.graphrag.retriever import graph_augmented_search
 from app.core.graphrag.store import get_graph_store
 from app.db.vector_store import VectorStoreManager
@@ -162,6 +174,7 @@ async def chat_completions(
 
     # 4. 如果指定了知识库，获取 Chroma 集合名
     collection_name = None
+    target_kb_ids: list = []
     if request.kb_id:
         result = await db.execute(
             select(KnowledgeBase).where(KnowledgeBase.id == request.kb_id)
@@ -169,6 +182,64 @@ async def chat_completions(
         kb = result.scalar_one_or_none()
         if kb:
             collection_name = kb.chroma_collection
+            target_kb_ids.append(kb.id)
+
+    # 4b. 解析跨知识库检索集合列表（P2-7）
+    # 优先级：kb_ids（显式多库） > search_all（全部库） > 单库 kb_id
+    collection_names: list = []
+    search_all_mode = False
+    if settings.CROSS_KB_ENABLED and request.kb_ids:
+        kb_rows = await db.execute(
+            select(KnowledgeBase.id, KnowledgeBase.chroma_collection).where(
+                KnowledgeBase.id.in_(request.kb_ids)
+            )
+        )
+        for kid, cn in kb_rows.all():
+            if cn:
+                collection_names.append(cn)
+                target_kb_ids.append(kid)
+    if settings.CROSS_KB_ENABLED and request.search_all and not collection_names:
+        search_all_mode = True
+        kb_rows = await db.execute(
+            select(KnowledgeBase.id, KnowledgeBase.chroma_collection)
+        )
+        for kid, cn in kb_rows.all():
+            if cn:
+                collection_names.append(cn)
+                target_kb_ids.append(kid)
+    if not collection_names and collection_name:
+        collection_names = [collection_name]
+
+    # 4c. P2-9 知识库访问权限校验（legacy 无成员记录的库仍视为公开）
+    if target_kb_ids:
+        from app.services.kb_collaboration_service import KBCollaborationService
+
+        collab = KBCollaborationService(db)
+        share_token = getattr(request, "kb_share_token", None)
+        accessible: list = []
+        denied_explicit = False
+        for kid, cn in zip(target_kb_ids, collection_names):
+            ok = await collab.has_access(
+                kid, current_user.id, "viewer",
+                share_token=share_token, superuser=current_user.is_superuser,
+            )
+            if ok:
+                accessible.append(cn)
+            elif not search_all_mode:
+                denied_explicit = True
+        if denied_explicit:
+            raise HTTPException(status_code=403, detail="无权访问指定的知识库")
+        collection_names = accessible
+    if not collection_names and collection_name:
+        collection_names = [collection_name]
+
+    # 4c. 读取对话长期摘要（P2-8），注入后续 prompt 作为长期上下文
+    summary = ""
+    if settings.CONV_SUMMARY_ENABLED and conversation_id:
+        try:
+            summary = await get_conversation_summary(db, conversation_id)
+        except Exception as e:
+            logger.warning(f"读取对话摘要失败，跳过注入: {e}")
 
     agent_config = request.agent_config
 
@@ -220,21 +291,23 @@ async def chat_completions(
             user_id=current_user.id, memory_block=memory_block)
     if strategy in ("graph",):
         return await _handle_graph_mode(
-            request, conversation_id, collection_name, history, vector_store, conv_service, db, ab_ctx,
-            user_id=current_user.id, memory_block=memory_block)
+            request, conversation_id, collection_names[0] if collection_names else None,
+            history, vector_store, conv_service, db, ab_ctx,
+            user_id=current_user.id, memory_block=memory_block, summary=summary)
     if strategy in ("direct", "web"):
         return await _handle_direct_mode(
             request, conversation_id, history, conv_service, db, ab_ctx,
-            user_id=current_user.id, memory_block=memory_block)
+            user_id=current_user.id, memory_block=memory_block, summary=summary)
     if strategy in ("naive", "rag"):
         return await _handle_rag_mode(
-            request, conversation_id, collection_name, db, vector_store, conv_service, ab_ctx,
-            user_id=current_user.id, memory_block=memory_block)
+            request, conversation_id, collection_names, db, vector_store, conv_service, ab_ctx,
+            user_id=current_user.id, memory_block=memory_block, summary=summary)
 
     # 默认 agent
     return await _handle_agent_mode(
-        request, conversation_id, collection_name, history, conv_service, db, ab_ctx,
-        user_id=current_user.id, memory_block=memory_block)
+        request, conversation_id, collection_names[0] if collection_names else None,
+        history, conv_service, db, ab_ctx,
+        user_id=current_user.id, memory_block=memory_block, summary=summary)
 
 
 # ========== 策略：Agent（Phase 2） ==========
@@ -249,6 +322,7 @@ async def _handle_agent_mode(
     ab_ctx: Optional[dict] = None,
     user_id: str = None,
     memory_block: str = None,
+    summary: str = None,
 ):
     from app.core.agent import run_agent_stream
 
@@ -262,6 +336,13 @@ async def _handle_agent_mode(
 
         try:
             history_messages = [{"role": m['role'], "content": m['content'] or ""} for m in history]
+            # ── P2-8 对话摘要并入 agent 的 system_extra ──
+            system_extra = memory_block or ""
+            if summary:
+                system_extra = (
+                    f"以下是此前对话的摘要，供你参考以保持上下文连贯：\n{summary}\n\n"
+                    + (memory_block or "")
+                ).strip()
 
             async for event in run_agent_stream(
                 question=request.message,
@@ -272,7 +353,7 @@ async def _handle_agent_mode(
                 temperature=request.temperature,
                 max_retries=agent_cfg.max_retries if agent_cfg else 2,
                 enable_web_search=agent_cfg.enable_web_search if agent_cfg else False,
-                system_extra=memory_block,
+                system_extra=system_extra or None,
             ):
                 event_type = event.get("event", "")
                 if event_type == "thinking":
@@ -311,18 +392,19 @@ async def _handle_agent_mode(
     return EventSourceResponse(event_generator())
 
 
-# ========== 策略：朴素向量 RAG（Phase 1） ==========
+# ========== 策略：朴素向量 RAG（Phase 1 + P1 可靠性） ==========
 
 async def _handle_rag_mode(
     request: ChatRequest,
     conversation_id: str,
-    collection_name: Optional[str],
+    collection_names: list,
     db: AsyncSession,
     vector_store: VectorStoreManager,
     conv_service: ConversationService,
     ab_ctx: Optional[dict] = None,
     user_id: str = None,
     memory_block: str = None,
+    summary: str = None,
 ):
     pipeline = _create_pipeline(db, vector_store)
 
@@ -332,13 +414,63 @@ async def _handle_rag_mode(
         citations = []
         tokens_input = 0
         tokens_output = 0
+        faithfulness_warning = False
+        cached = False
 
         try:
-            if collection_name:
-                yield {"event": "thinking", "data": json.dumps({"thought": "正在检索相关知识库..."})}
-                docs = await pipeline.retrieve(request.message, collection_name)
-                context = build_context(docs)
-                if docs:
+            context = ""
+            use_docs = False
+            refusal = False
+
+            # ── P2-6 语义缓存：近似问题直接复用「检索+生成」结果 ──
+            query_emb = None
+            if settings.SEMANTIC_CACHE_ENABLED and request.strategy != "web":
+                try:
+                    query_emb = await asyncio.to_thread(embed_query, request.message)
+                    _hit = await get_semantic_cache().get(query_emb)
+                    if _hit:
+                        cached = True
+                        full_content = _hit["answer"]
+                        citations = _hit.get("citations", [])
+                        yield {"event": "thinking", "data": json.dumps({
+                            "thought": f"命中语义缓存（相似度 {_hit['score']}），直接返回已生成答案"})}
+                        yield {"event": "chunk", "data": json.dumps({"text": full_content})}
+                        yield {"event": "done", "data": json.dumps({
+                            "conversation_id": conversation_id,
+                            "generation": full_content,
+                            "citations": citations,
+                            "cached": True,
+                        })}
+                        await _save_and_log(
+                            conv_service, db=db, conversation_id=conversation_id,
+                            content=full_content, citations=citations,
+                            model_name=request.model, start_time=start_time,
+                            request=request, ab_ctx=ab_ctx, user_id=user_id,
+                        )
+                        return
+                except Exception as _e:
+                    logger.warning(f"语义缓存查询失败，走常规链路: {_e}")
+                    query_emb = None
+
+            if collection_names:
+                scope = "跨知识库" if len(collection_names) > 1 else "相关知识库"
+                yield {"event": "thinking", "data": json.dumps({"thought": f"正在检索{scope}..."})}
+                docs = await pipeline.retrieve_multi(collection_names, request.message)
+
+                # ── P1-4 Corrective RAG：检索置信度分级 ──
+                grade = await reliability.grade_retrieval(
+                    request.message, docs, web_enabled=settings.WEB_SEARCH_ENABLED
+                )
+                yield {"event": "thinking", "data": json.dumps({
+                    "thought": f"检索质量评估：{grade['reason']}"})}
+
+                async def _proceed_with_docs():
+                    """使用知识库检索结果作答（含引用与语义高亮）。"""
+                    nonlocal use_docs, context, citations
+                    use_docs = True
+                    context = build_context(docs)
+                    if not docs:
+                        return
                     yield {"event": "tool_call", "data": json.dumps({
                         "tool": "retriever", "input": request.message,
                         "result": f"检索到 {len(docs)} 篇相关文档"})}
@@ -356,38 +488,95 @@ async def _handle_rag_mode(
                             _c["highlights"] = _h
                     except Exception as _e:
                         logger.warning(f"Semantic highlight skipped: {_e}")
+
+                if grade["decision"] == "refuse":
+                    refusal = True
+                elif grade["decision"] == "web" and settings.WEB_SEARCH_ENABLED:
+                    web_results = await run_web_search(request.message)
+                    if web_results:
+                        context = format_web_context(web_results)
+                        citations = web_results_to_citations(web_results)
+                        yield {"event": "tool_call", "data": json.dumps({
+                            "tool": "web_search", "input": request.message,
+                            "result": f"联网检索到 {len(web_results)} 条结果"})}
+                    elif docs:
+                        # 联网兜底无结果：回退到知识库文档作答，避免误拒答
+                        yield {"event": "thinking", "data": json.dumps({
+                            "thought": "联网检索无结果，回退到知识库文档作答"})}
+                        async for _ev in _proceed_with_docs():
+                            yield _ev
+                    else:
+                        refusal = True
                 else:
-                    context = ""
-                    yield {"event": "thinking", "data": json.dumps({"thought": "未检索到相关文档，将直接回答..."})}
+                    # proceed：使用知识库文档
+                    async for _ev in _proceed_with_docs():
+                        yield _ev
             else:
-                context = ""
                 yield {"event": "thinking", "data": json.dumps({"thought": "未指定知识库，将直接回答..."})}
 
-            if pipeline.llm_client:
-                messages = build_rag_prompt(request.message, context)
-                if memory_block:
-                    messages.append({"role": "system", "content": memory_block})
-                tokens_input = sum(len(m["content"]) for m in messages) // 4
-                from litellm import acompletion
-                response = await acompletion(
-                    model=request.model, messages=messages, temperature=request.temperature,
-                    stream=True, api_key=settings.LITELLM_API_KEY, api_base=settings.LITELLM_API_BASE,
+            # 拒答护栏（"我不知道"）
+            if refusal:
+                full_content = (
+                    "抱歉，我在当前知识库中未找到与您问题相关的信息，无法据此作答。"
+                    "如果您有其他问题，或希望我联网查找最新资料，欢迎继续提问。"
                 )
-                async for chunk in response:
-                    delta = chunk.choices[0].delta if chunk.choices else None
-                    if delta and delta.content:
-                        full_content += delta.content
-                        tokens_output += 1
-                        yield {"event": "chunk", "data": json.dumps({"text": delta.content})}
-            else:
-                full_content = context or "请在环境变量中配置 LITELLM_API_KEY 以启用 AI 回答。"
                 yield {"event": "chunk", "data": json.dumps({"text": full_content})}
+            else:
+                if pipeline.llm_client:
+                    messages = build_rag_prompt(request.message, context)
+                    # ── P2-8 注入对话长期摘要，保持跨轮上下文连贯 ──
+                    if summary:
+                        messages.insert(0, {"role": "system", "content":
+                            f"以下是此前对话的摘要，供你参考以保持上下文连贯：\n{summary}"})
+                    if memory_block:
+                        messages.append({"role": "system", "content": memory_block})
+                    tokens_input = sum(len(m["content"]) for m in messages) // 4
+                    from litellm import acompletion
+                    response = await acompletion(
+                        model=request.model, messages=messages, temperature=request.temperature,
+                        stream=True, api_key=settings.LITELLM_API_KEY, api_base=settings.LITELLM_API_BASE,
+                    )
+                    async for chunk in response:
+                        delta = chunk.choices[0].delta if chunk.choices else None
+                        if delta and delta.content:
+                            full_content += delta.content
+                            tokens_output += 1
+                            yield {"event": "chunk", "data": json.dumps({"text": delta.content})}
+                else:
+                    full_content = context or "请在环境变量中配置 LITELLM_API_KEY 以启用 AI 回答。"
+                    yield {"event": "chunk", "data": json.dumps({"text": full_content})}
+
+            # ── P1-5 生成后忠实度校验 ──
+            if not refusal and use_docs and full_content:
+                try:
+                    faith = await reliability.check_faithfulness(
+                        request.message, full_content, context
+                    )
+                    if not faith["faithful"]:
+                        faithfulness_warning = True
+                        warn = "\n\n⚠️ 提示：以上回答可能与检索内容存在出入，请谨慎参考来源。"
+                        full_content += warn
+                        tokens_output += len(warn) // 4
+                        logger.info(f"Faithfulness 校验未通过：{faith['reason']}")
+                except Exception as _e:
+                    logger.warning(f"Faithfulness 校验异常: {_e}")
+
+            # ── P2-6 写入语义缓存（仅知识库命中路径，联网/拒答不缓存）──
+            if use_docs and query_emb is not None and full_content and not refusal:
+                try:
+                    await get_semantic_cache().put(
+                        query_emb, full_content, citations, {"collections": collection_names}
+                    )
+                except Exception as _e:
+                    logger.warning(f"语义缓存写入失败: {_e}")
 
             # 统一发送最终 done（携带 conversation_id，供前端持久化对话）
             yield {"event": "done", "data": json.dumps({
                 "conversation_id": conversation_id,
                 "generation": full_content,
                 "citations": citations,
+                "faithfulness_warning": faithfulness_warning,
+                "cached": cached,
             })}
         except Exception as e:
             logger.error(f"Chat error: {e}", exc_info=True)
@@ -418,6 +607,7 @@ async def _handle_graph_mode(
     ab_ctx: Optional[dict] = None,
     user_id: str = None,
     memory_block: str = None,
+    summary: str = None,
 ):
     async def event_generator():
         start_time = time.time()
@@ -454,6 +644,9 @@ async def _handle_graph_mode(
 
             # 生成
             messages = build_rag_prompt(request.message, context)
+            if summary:
+                messages.insert(0, {"role": "system", "content":
+                    f"以下是此前对话的摘要，供你参考以保持上下文连贯：\n{summary}"})
             if memory_block:
                 messages.append({"role": "system", "content": memory_block})
             if history:
@@ -556,7 +749,7 @@ async def _handle_multi_agent_mode(
     return EventSourceResponse(event_generator())
 
 
-# ========== 策略：直接回答 / 外部知识（Phase 5） ==========
+# ========== 策略：直接回答 / 外部知识（Phase 5 + P1-3 真实 Web 搜索） ==========
 
 async def _handle_direct_mode(
     request: ChatRequest,
@@ -567,21 +760,52 @@ async def _handle_direct_mode(
     ab_ctx: Optional[dict] = None,
     user_id: str = None,
     memory_block: str = None,
+    summary: str = None,
 ):
+    is_web = request.strategy == "web"
+
     async def event_generator():
         start_time = time.time()
         full_content = ""
+        citations = []
         try:
-            note = "（外部知识模式）" if request.strategy == "web" else ""
-            yield {"event": "thinking", "data": json.dumps({"thought": f"{note}无需检索，直接回答..."})}
-            messages = [{"role": "system", "content": "你是智能问答助手，请直接回答用户问题。"}]
+            if is_web and settings.WEB_SEARCH_ENABLED:
+                yield {"event": "thinking", "data": json.dumps({"thought": "正在联网检索最新信息..."})}
+                web_results = await run_web_search(request.message)
+                if web_results:
+                    context = format_web_context(web_results)
+                    citations = web_results_to_citations(web_results)
+                    yield {"event": "tool_call", "data": json.dumps({
+                        "tool": "web_search", "input": request.message,
+                        "result": f"联网检索到 {len(web_results)} 条结果"})}
+                    system_content = (
+                        "你是智能问答助手。请基于下方【网络检索结果】回答用户问题，"
+                        "并在回答中标注引用编号（如 [网页1]）。若检索结果不足以回答，请如实说明。"
+                    )
+                    messages = [
+                        {"role": "system", "content": system_content},
+                        {"role": "user", "content": f"网络检索结果：\n{context}\n\n用户问题：{request.message}"},
+                    ]
+                else:
+                    yield {"event": "thinking", "data": json.dumps({"thought": "联网检索无结果，转为通用回答..."})}
+                    messages = [{"role": "system", "content": "你是智能问答助手，请直接回答用户问题。"}]
+            else:
+                note = "（外部知识模式）" if is_web else ""
+                yield {"event": "thinking", "data": json.dumps({"thought": f"{note}无需检索，直接回答..."})}
+                messages = [{"role": "system", "content": "你是智能问答助手，请直接回答用户问题。"}]
+
+            if summary:
+                messages.insert(0, {"role": "system", "content":
+                    f"以下是此前对话的摘要，供你参考以保持上下文连贯：\n{summary}"})
             if memory_block:
                 messages.append({"role": "system", "content": memory_block})
             if history:
                 compressed = compress_history(history)
                 if compressed:
                     messages.append({"role": "system", "content": f"对话历史：\n{compressed}"})
-            messages.append({"role": "user", "content": request.message})
+            if not is_web or not settings.WEB_SEARCH_ENABLED or not citations:
+                messages.append({"role": "user", "content": request.message})
+
             from litellm import acompletion
             response = await acompletion(
                 model=request.model, messages=messages, temperature=request.temperature,
@@ -597,7 +821,7 @@ async def _handle_direct_mode(
             yield {"event": "done", "data": json.dumps({
                 "conversation_id": conversation_id,
                 "generation": full_content,
-                "citations": [],
+                "citations": citations,
             })}
         except Exception as e:
             logger.error(f"Direct mode error: {e}", exc_info=True)
@@ -606,7 +830,7 @@ async def _handle_direct_mode(
 
         await _save_and_log(
             conv_service, db=db, conversation_id=conversation_id,
-            content=full_content, citations=[],
+            content=full_content, citations=citations,
             model_name=request.model, start_time=start_time,
             request=request, ab_ctx=ab_ctx, user_id=user_id,
         )
@@ -674,6 +898,14 @@ async def _save_and_log(
             extract_memory.delay(user_id, conversation_id)
         except Exception as e:
             logger.warning(f"记忆抽取任务触发失败: {e}")
+
+    # P2-8: 按轮数阈值触发对话长期摘要更新（best-effort，done 事件已下发故不阻塞用户感知）
+    if settings.CONV_SUMMARY_ENABLED and conversation_id:
+        try:
+            _model = request.model if request else None
+            await maybe_update_summary(db, conversation_id, _model)
+        except Exception as e:
+            logger.warning(f"对话摘要更新失败: {e}")
 
 
 # ========== GraphRAG 检索辅助 ==========

@@ -23,7 +23,12 @@ export function useChat() {
   const chat = useChatStore()
   let abortController: AbortController | null = null
 
-  async function sendMessage(text: string, kbId?: string, useAgent = false) {
+  async function sendMessage(
+    text: string,
+    kbId?: string,
+    useAgent = false,
+    opts?: { kbIds?: string[]; searchAll?: boolean; kbShareToken?: string },
+  ) {
     if (isGenerating.value || !text.trim()) return
 
     messages.value.push({ role: 'user', content: text, timestamp: new Date().toISOString() })
@@ -43,6 +48,11 @@ export function useChat() {
       temperature: 0.7,
       stream: true,
     }
+    // P2-7: 跨知识库全局检索
+    if (opts?.searchAll) body.search_all = true
+    else if (opts?.kbIds && opts.kbIds.length) body.kb_ids = opts.kbIds
+    // P2-9: 分享链接访问时携带 token
+    if (opts?.kbShareToken) body.kb_share_token = opts.kbShareToken
     if (useAgent) {
       body.agent_config = {
         enabled: true,

@@ -1,12 +1,12 @@
 """知识库业务逻辑"""
 import logging
 from typing import List, Optional
-from uuid import uuid4
 
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.snowflake import next_id_str
 from app.db.models.knowledge import KnowledgeBase
 from app.db.vector_store import VectorStoreManager
 from app.schemas.knowledge import KnowledgeCreate, KnowledgeUpdate, ChunkStrategy
@@ -21,7 +21,7 @@ class KnowledgeService:
 
     async def create(self, data: KnowledgeCreate) -> KnowledgeBase:
         """创建知识库"""
-        kb_id = str(uuid4())
+        kb_id = next_id_str()
         chroma_collection = f"kb_{kb_id}"
 
         # 创建 Chroma collection

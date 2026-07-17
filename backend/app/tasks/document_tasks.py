@@ -11,6 +11,7 @@ from app.tasks.celery_app import celery_app
 from app.db.session import async_session
 from app.db.vector_store import get_vector_store
 from app.db.models.document import Document, DocumentStatus
+from app.core.snowflake import next_id_str
 from app.db.models.document_chunk import DocumentChunk
 from app.db.models.knowledge import KnowledgeBase
 from app.config.settings import settings
@@ -72,28 +73,20 @@ def split_text_into_chunks(
 
 
 @dataclass
-class _ChunkWithProvenance:
-    """携带溯源信息的切片：文本 + 页码 + 解析级别"""
-    text: str
-    page_index: Optional[int] = None    # 1-based 页码；未知为 None
-    source_level: Optional[str] = None  # rule / ocr / vlm / unknown
+class _ChunkPayload:
+    """待写入单元：文本 + 溯源 + 父子关系。
 
-
-def _split_with_provenance(pages, chunk_size, chunk_overlap, separators):
-    """按页切片并保留页码与解析级别。
-
-    pages: 可迭代的 (markdown_text, page_index, source_level) 元组。
-    返回 _ChunkWithProvenance 列表，全局顺序保持输入顺序。
+    - is_parent=True : 父块，最终返回给 LLM 的内容，写入 Chroma 与数据库
+    - is_parent=False: 子块（仅 parent_child 策略），用于精确检索，仅写入 Chroma
     """
-    chunks = []
-    for md, page_index, source_level in pages:
-        for piece in split_text_into_chunks(md, chunk_size, chunk_overlap, separators):
-            chunks.append(_ChunkWithProvenance(
-                text=piece,
-                page_index=page_index,
-                source_level=source_level,
-            ))
-    return chunks
+    chroma_id: str
+    content: str
+    is_parent: bool = False
+    parent_id: Optional[str] = None
+    metadata: dict = None          # 额外 metadata（chunk_type / parent_id 等）
+    page_index: Optional[int] = None
+    source_level: Optional[str] = None
+    sentence_embeddings: Optional[list] = None
 
 
 def parse_document(file_path: str, file_type: str) -> str:
@@ -201,98 +194,103 @@ def process_document(self, document_id: str):
                     await _update_status(db, doc, DocumentStatus.failed, "文件路径不存在")
                     return
 
-                # 切片策略（在解析前读取，供混合解析分支使用）
+                # 切片策略
                 chunk_strategy = kb.chunk_strategy or {}
+                stype = chunk_strategy.get("type", "recursive")
                 chunk_size = chunk_strategy.get("chunk_size", 512)
                 chunk_overlap = chunk_strategy.get("chunk_overlap", 128)
                 separators = chunk_strategy.get("separators", None)
 
-                # ── Phase 6: 复杂 PDF 混合解析路由 ──
+                # 1. 解析文档（PDF 混合解析路由 / 普通解析），得到 pages
                 if doc.file_type.lower() in PDF_EXTENSIONS and settings.HYBRID_PDF_ENABLED:
                     from app.core.rag.pdf_hybrid_parser import parse_pdf_hybrid
                     hp = await asyncio.to_thread(parse_pdf_hybrid, file_path)
                     doc.page_count = hp.page_count
-                    doc.meta_data = {
-                        **(doc.meta_data or {}),
-                        "hybrid_parse": hp.stats,
-                    }
+                    doc.meta_data = {**(doc.meta_data or {}), "hybrid_parse": hp.stats}
                     if hp.stats.get("rule_backend") == "mineru":
-                        # MinerU 逐页 markdown（来自 content_list 重建），带真实页码
-                        mineru_pages = [
+                        pages = [
                             (p.markdown, p.page_index, "rule")
                             for p in hp.pages if p.markdown.strip()
-                        ]
-                        if mineru_pages:
-                            chunk_objs = _split_with_provenance(
-                                mineru_pages, chunk_size, chunk_overlap, separators
-                            )
-                        else:
-                            # content_list 未产出逐页时退化为整篇切片
-                            chunk_objs = _split_with_provenance(
-                                [(hp.markdown, None, "rule")],
-                                chunk_size, chunk_overlap, separators,
-                            )
+                        ] or [(hp.markdown, None, "rule")]
                     else:
-                        # 逐页切片，保留页码与解析级别（rule/ocr/vlm）
-                        chunk_objs = _split_with_provenance(
-                            [(p.markdown, p.page_index, p.level.value) for p in hp.pages],
-                            chunk_size, chunk_overlap, separators,
-                        )
+                        pages = [(p.markdown, p.page_index, p.level.value) for p in hp.pages]
                     logger.info(
                         f"混合解析 {doc.filename}: {hp.stats['rule_pages']}规则/"
                         f"{hp.stats['ocr_pages']}OCR/{hp.stats['vlm_pages']}VLM 页"
                     )
                 else:
                     text = parse_document(file_path, doc.file_type)
-                    # 非混合解析：整篇切片，页码/解析级别未知
-                    chunk_objs = _split_with_provenance(
-                        [(text, None, "unknown")],
-                        chunk_size, chunk_overlap, separators,
-                    )
+                    pages = [(text, None, "unknown")]
 
-                logger.info(f"Split into {len(chunk_objs)} chunks")
+                # 2. 分块（按策略产出 _ChunkPayload 列表）
+                from app.core.rag.chunking import (
+                    split_text_recursive, split_text_semantic, split_parent_child,
+                )
+                from app.core.rag.embeddings import embed_documents as _embed_documents
+
+                payloads: List[_ChunkPayload] = []
+                for md, page_index, level in pages:
+                    if not md or not md.strip():
+                        continue
+                    if stype == "parent_child":
+                        pc = split_parent_child(
+                            md,
+                            chunk_strategy.get("parent_size", 1024),
+                            chunk_strategy.get("child_size", 256),
+                            chunk_strategy.get("child_overlap", 64),
+                            separators,
+                        )
+                        for p_text, children in pc:
+                            pid = str(uuid4())
+                            payloads.append(_ChunkPayload(
+                                chroma_id=pid, content=p_text, is_parent=True,
+                                metadata={"chunk_type": "parent"},
+                                page_index=page_index, source_level=level,
+                            ))
+                            for c_text in children:
+                                cid = str(uuid4())
+                                payloads.append(_ChunkPayload(
+                                    chroma_id=cid, content=c_text, is_parent=False,
+                                    parent_id=pid,
+                                    metadata={"chunk_type": "child", "parent_id": pid},
+                                    page_index=page_index, source_level=level,
+                                ))
+                    elif stype == "semantic":
+                        for c in split_text_semantic(
+                            md, chunk_size, chunk_overlap, separators,
+                            _embed_documents,
+                            chunk_strategy.get("semantic_breakpoint_threshold", 0.3),
+                        ):
+                            payloads.append(_ChunkPayload(
+                                chroma_id=str(uuid4()), content=c, is_parent=False,
+                                metadata={}, page_index=page_index, source_level=level,
+                            ))
+                    else:  # recursive（默认）
+                        for c in split_text_recursive(md, chunk_size, chunk_overlap, separators):
+                            payloads.append(_ChunkPayload(
+                                chroma_id=str(uuid4()), content=c, is_parent=False,
+                                metadata={}, page_index=page_index, source_level=level,
+                            ))
+
+                logger.info(f"Split into {len(payloads)} payloads (strategy={stype})")
 
                 # 3. 生成嵌入并写入 Chroma
                 vector_store = get_vector_store()
                 collection_name = kb.chroma_collection
 
                 from app.core.rag.embeddings import embed_documents
-
-                chroma_ids = []
-                chunk_records = []
-                all_documents = []
-                all_metadatas = []
-
-                for i, c in enumerate(chunk_objs):
-                    chunk_id = str(uuid4())
-                    chroma_ids.append(chunk_id)
-                    metadata = {
-                        "document_id": doc.id,
-                        "kb_id": doc.kb_id,
-                        "filename": doc.filename,
-                        "chunk_index": i,
-                        "file_type": doc.file_type,
-                        # 溯源三元组：文档 + 页码 + 解析级别（供前端深链与可信度标记）
-                        "page_index": c.page_index if c.page_index is not None else -1,
-                        "source_level": c.source_level or "unknown",
-                    }
-                    chunk_records.append({
-                        "content": c.text,
-                        "chroma_id": chunk_id,
-                        "metadata": metadata,
-                    })
-                    all_documents.append(c.text)
-                    all_metadatas.append(chunk_records[-1]["metadata"])
-
-                # ── 语义高亮预计算（方案 B）：切句 + embed 句向量并持久化 ──
-                # 查询高亮时只 embed query 一次 + 内存余弦，零句子 Ollama 调用。
                 from app.core.rag.highlight import _split_sentences_with_spans
 
+                # 持久化到 DB 的 payload：normal/semantic 全部；parent_child 仅 parent
+                db_payloads = [p for p in payloads if stype != "parent_child" or p.is_parent]
+
+                # ── 语义高亮预计算（方案 B）：对"最终内容"(db_payloads) 切句 + embed ──
+                # 查询高亮时只 embed query 一次 + 内存余弦，零句子 Ollama 调用。
                 _flat_sents: list = []
-                _chunk_spans: list = []
-                for _rec in chunk_records:
-                    _spans = _split_sentences_with_spans(_rec["content"])
-                    _chunk_spans.append(_spans)
+                _payload_spans: list = []
+                for _p in db_payloads:
+                    _spans = _split_sentences_with_spans(_p.content)
+                    _payload_spans.append(_spans)
                     _flat_sents.extend(s for _, _, s in _spans)
 
                 _sent_vecs = None
@@ -302,62 +300,85 @@ def process_document(self, document_id: str):
                     except Exception as _e:
                         logger.warning(f"Sentence embedding precompute failed, skip: {_e}")
                         _sent_vecs = None
-
                 if _sent_vecs is not None:
                     _vi = 0
-                    for _rec, _spans in zip(chunk_records, _chunk_spans):
+                    for _p, _spans in zip(db_payloads, _payload_spans):
                         _sents_data = []
                         for _s, _e, _sent in _spans:
                             _vec = _sent_vecs[_vi] if _vi < len(_sent_vecs) else None
                             _vi += 1
                             if _vec is not None:
                                 _sents_data.append([_s, _e, _vec])
-                        _rec["sentence_embeddings"] = _sents_data
+                        _p.sentence_embeddings = _sents_data
+
+                # 构造全部 payload（parent + child）的 Chroma 写入数据
+                base_meta = {
+                    "document_id": doc.id,
+                    "kb_id": doc.kb_id,
+                    "filename": doc.filename,
+                    "file_type": doc.file_type,
+                }
+                all_contents = [_p.content for _p in payloads]
+                all_ids = [_p.chroma_id for _p in payloads]
+                all_metadatas = []
+                for idx, _p in enumerate(payloads):
+                    m = {**base_meta, "chunk_index": idx}
+                    m.update(_p.metadata or {})
+                    m["page_index"] = _p.page_index if _p.page_index is not None else -1
+                    m["source_level"] = _p.source_level or "unknown"
+                    all_metadatas.append(m)
 
                 # 批量生成嵌入（文档不加 bge-m3 前缀，符合最佳实践）；失败逐条兜底
                 try:
-                    all_embeddings = embed_documents(all_documents)
+                    all_embeddings = embed_documents(all_contents)
                 except Exception as e:
                     logger.warning(f"Batch embedding failed, fallback per-chunk: {e}")
                     all_embeddings = []
-                    for _t in all_documents:
+                    for _t in all_contents:
                         try:
                             all_embeddings.append(embed_documents([_t])[0])
                         except Exception as _e2:
                             logger.warning(f"Embedding failed for a chunk, using zeros: {_e2}")
                             all_embeddings.append([0.0] * settings.EMBEDDING_DIMENSION)
 
-                # 批量写入 Chroma
-                if chroma_ids:
+                # 批量写入 Chroma（parent + child 全部）
+                if all_ids:
                     vector_store.add_documents(
                         collection_name=collection_name,
-                        ids=chroma_ids,
+                        ids=all_ids,
                         embeddings=all_embeddings,
-                        documents=all_documents,
+                        documents=all_contents,
                         metadatas=all_metadatas,
                     )
 
-                # 4. 保存切片到数据库
-                for chunk in chunk_records:
+                # 4. 保存持久化切片到数据库（跳过 parent_child 的 child）
+                db_idx = 0
+                for _p, _meta in zip(payloads, all_metadatas):
+                    if stype == "parent_child" and not _p.is_parent:
+                        continue
                     db_chunk = DocumentChunk(
-                        id=str(uuid4()),
+                        id=next_id_str(),
                         document_id=doc.id,
                         kb_id=doc.kb_id,
-                        chunk_index=chunk_records.index(chunk),
-                        content=chunk["content"],
-                        char_count=len(chunk["content"]),
-                        chroma_id=chunk["chroma_id"],
-                        meta_data=chunk["metadata"],
-                        sentence_embeddings=chunk.get("sentence_embeddings"),
+                        chunk_index=db_idx,
+                        content=_p.content,
+                        char_count=len(_p.content),
+                        chroma_id=_p.chroma_id,
+                        meta_data=_meta,
+                        sentence_embeddings=_p.sentence_embeddings,
                     )
                     db.add(db_chunk)
+                    db_idx += 1
 
                 # 5. 更新文档状态
                 doc.status = DocumentStatus.indexed
-                doc.chunk_count = len(chunk_objs)
+                doc.chunk_count = db_idx
                 doc.error_message = None
                 await db.commit()
-                logger.info(f"Document processed successfully: {doc.filename} ({len(chunk_objs)} chunks)")
+                logger.info(
+                    f"Document processed successfully: {doc.filename} "
+                    f"({db_idx} chunks persisted, {len(payloads)} total, strategy={stype})"
+                )
 
             except Exception as e:
                 await db.rollback()

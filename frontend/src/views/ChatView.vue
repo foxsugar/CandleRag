@@ -37,10 +37,19 @@
 
         <div class="kb-select">
           <AppIcon name="knowledge" :size="15" />
-          <select v-model="selectedKbId" class="kb-dropdown">
+          <select v-model="selectedKbId" class="kb-dropdown" :disabled="searchAll">
             <option :value="undefined">不指定知识库（通用问答）</option>
             <option v-for="kb in knowledgeBases" :key="kb.id" :value="kb.id">{{ kb.name }}</option>
           </select>
+          <button
+            class="cross-kb-toggle"
+            :class="{ on: searchAll }"
+            :disabled="!knowledgeBases.length"
+            @click="searchAll = !searchAll"
+            title="跨知识库全局检索：一次提问搜遍所有知识库"
+          >
+            <AppIcon name="search" :size="13" /> 跨库
+          </button>
         </div>
 
         <button class="agent-toggle" :class="{ on: chatStore.agentMode }" @click.stop="agentPop = !agentPop">
@@ -121,6 +130,7 @@
         <div class="input-hint">
           <span v-if="selectedKbId">已绑定知识库</span>
           <span v-if="chatStore.agentMode" class="hint-agent">Agent 模式已开启</span>
+          <span v-if="shareToken" class="hint-share">分享链接访问中</span>
         </div>
       </div>
     </section>
@@ -163,6 +173,9 @@ const router = useRouter()
 
 const knowledgeBases = ref<KnowledgeBase[]>([])
 const selectedKbId = ref<string | undefined>(undefined)
+const searchAll = ref(false)
+// P2-9: 通过分享链接访问时携带的 token
+const shareToken = ref<string | undefined>(undefined)
 const convOpen = ref(false)
 const agentPop = ref(false)
 const scrollRef = ref<HTMLElement | null>(null)
@@ -276,7 +289,10 @@ function newChat() {
 }
 
 function onSend(text: string) {
-  chat.sendMessage(text, selectedKbId.value, chatStore.agentMode)
+  chat.sendMessage(text, selectedKbId.value, chatStore.agentMode, {
+    searchAll: searchAll.value,
+    kbShareToken: shareToken.value,
+  })
 }
 
 function quickSend(q: string) {
@@ -285,6 +301,11 @@ function quickSend(q: string) {
 
 onMounted(async () => {
   await Promise.all([loadConversations(), loadKnowledge()])
+  // P2-9: 支持通过分享链接直接进入对话（?kb=xxx&share=token）
+  const qKb = route.query.kb as string | undefined
+  const qShare = route.query.share as string | undefined
+  if (qKb) selectedKbId.value = qKb
+  if (qShare) shareToken.value = qShare
   const id = route.params.id as string | undefined
   if (id) await openConversation(id)
   scrollToBottom()
@@ -442,6 +463,34 @@ watch(
   font-family: inherit;
   cursor: pointer;
   max-width: 220px;
+}
+.cross-kb-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.cross-kb-toggle:hover:not(:disabled) {
+  color: var(--text-2);
+  border-color: var(--text-3);
+}
+.cross-kb-toggle.on {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.cross-kb-toggle:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 .agent-toggle {
   display: flex;

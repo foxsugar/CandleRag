@@ -2,11 +2,11 @@
 import logging
 import os
 from typing import List, Optional
-from uuid import uuid4
 
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.snowflake import next_id_str
 from app.db.models.document import Document, DocumentStatus
 from app.db.models.document_chunk import DocumentChunk
 from app.db.models.knowledge import KnowledgeBase
@@ -30,7 +30,7 @@ class DocumentService:
     ) -> Document:
         """创建文档记录"""
         doc = Document(
-            id=str(uuid4()),
+            id=next_id_str(),
             kb_id=kb_id,
             filename=filename,
             file_type=file_type,
@@ -103,6 +103,18 @@ class DocumentService:
 
             if chroma_ids:
                 self.vector_store.delete_documents(kb.chroma_collection, chroma_ids)
+                # 清理 parent-child 子块（仅存于 Chroma、不进 DB，避免孤儿）
+                try:
+                    coll = self.vector_store.client.get_collection(kb.chroma_collection)
+                    child_res = coll.get(
+                        where={"document_id": doc_id, "chunk_type": "child"},
+                        include=[],
+                    )
+                    child_ids = child_res.get("ids") or []
+                    if child_ids:
+                        self.vector_store.delete_documents(kb.chroma_collection, child_ids)
+                except Exception as _e:
+                    logger.warning(f"Cleanup child chunks failed: {_e}")
 
         # 删除数据库记录（级联删除 document_chunks）
         await self.db.delete(doc)
@@ -139,7 +151,7 @@ class DocumentService:
         doc_chunks = []
         for i, chunk in enumerate(chunks):
             doc_chunk = DocumentChunk(
-                id=str(uuid4()),
+                id=next_id_str(),
                 document_id=doc_id,
                 kb_id=kb_id,
                 chunk_index=i,

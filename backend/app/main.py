@@ -27,11 +27,32 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
+async def _ensure_conversation_summary_column() -> None:
+    """幂等补充 conversations.summary 列（兼容升级前的旧数据库）。"""
+    try:
+        from sqlalchemy import text
+        from app.db.session import async_engine
+
+        async with async_engine.begin() as conn:
+            await conn.execute(
+                text("ALTER TABLE conversations ADD COLUMN summary TEXT NULL")
+            )
+        logger.info("已补充 conversations.summary 列。")
+    except Exception as e:
+        # 列已存在（MySQL 1060 / 通用重复列）或表不存在时静默忽略
+        if "Duplicate column" in str(e) or "1060" in str(e):
+            logger.debug("conversations.summary 列已存在，跳过迁移。")
+        else:
+            logger.warning(f"补充 conversations.summary 列失败（可忽略）: {e}")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Starting up...")
     await init_db()
     logger.info("Database tables created/verified.")
+    # P2-8: 兼容已有库，幂等补充 conversations.summary 列（MySQL 重复列报错则忽略）
+    await _ensure_conversation_summary_column()
     # 启动健康检查：embedding 客户端（Ollama / bge-m3）是否就绪
     try:
         from app.core.rag.embeddings import get_embedding_fn

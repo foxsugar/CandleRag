@@ -23,12 +23,17 @@ class RAGPipeline:
         llm_client=None,
         use_reranker: bool = True,
         use_context_compression: bool = True,
+        use_hybrid: Optional[bool] = None,
     ):
         self.retriever = retriever
         self.vector_store = vector_store
         self.llm_client = llm_client
         self.use_reranker = use_reranker
         self.use_context_compression = use_context_compression
+        # 混合检索默认跟随全局开关；若检索器不支持则自动回退纯向量
+        self.use_hybrid = (
+            settings.HYBRID_ENABLED if use_hybrid is None else use_hybrid
+        ) and retriever is not None and hasattr(retriever, "hybrid_search")
 
     async def retrieve(
         self,
@@ -37,13 +42,31 @@ class RAGPipeline:
         k: int = 15,
         filter: Optional[dict] = None,
     ) -> List[dict]:
-        """检索阶段：从 Chroma 检索相关文档 + 重排序"""
+        """检索阶段：混合检索（向量+BM25）相关文档 + 重排序"""
         try:
-            # 检索更多结果以备重排序使用
-            retrieve_k = max(k * 2, 15) if self.use_reranker else k
-            results = await self._async_embed_and_search(
-                query, collection_name, retrieve_k, filter
-            )
+            import asyncio
+
+            # 混合检索优先；否则回退纯向量检索
+            if self.use_hybrid:
+                try:
+                    results = await asyncio.to_thread(
+                        self.retriever.hybrid_search,
+                        collection_name=collection_name,
+                        query=query,
+                        k=k,
+                        filter=filter,
+                    )
+                except Exception as e:
+                    logger.warning(f"Hybrid search failed, fallback to pure vector: {e}")
+                    retrieve_k = max(k * 2, 15) if self.use_reranker else k
+                    results = await self._async_embed_and_search(
+                        query, collection_name, retrieve_k, filter
+                    )
+            else:
+                retrieve_k = max(k * 2, 15) if self.use_reranker else k
+                results = await self._async_embed_and_search(
+                    query, collection_name, retrieve_k, filter
+                )
 
             # Phase 3: 重排序
             if self.use_reranker and results:
@@ -56,6 +79,54 @@ class RAGPipeline:
         except Exception as e:
             logger.error(f"Retrieval failed: {e}")
             return []
+
+    async def retrieve_multi(
+        self,
+        collection_names: List[str],
+        query: str,
+        k: int = 15,
+        filter: Optional[dict] = None,
+    ) -> List[dict]:
+        """跨知识库检索（P2-7）：从多个集合分别召回后合并，再做全局重排序。
+
+        返回的每个 doc 额外带 ``kb_collection`` 字段，便于前端/引用溯源。
+        """
+        if not collection_names:
+            return []
+        if len(collection_names) == 1:
+            return await self.retrieve(query, collection_names[0], k=k, filter=filter)
+
+        import asyncio
+
+        merged: List[dict] = []
+        per_k = max(k, 8)  # 每库先多召回一些，合并后统一截断
+
+        async def _one(coll: str):
+            try:
+                return await self.retrieve(query, coll, k=per_k, filter=filter)
+            except Exception as e:
+                logger.warning(f"跨库检索 {coll} 失败，跳过: {e}")
+                return []
+
+        results_per_coll = await asyncio.gather(*[_one(c) for c in collection_names])
+        for coll, docs in zip(collection_names, results_per_coll):
+            for d in docs:
+                d = dict(d)
+                d["kb_collection"] = coll
+                merged.append(d)
+
+        if not merged:
+            return []
+
+        # 全局重排序（跨库统一打分）
+        if self.use_reranker:
+            reranker = get_reranker()
+            merged = reranker.rerank(query, merged, top_k=k)
+
+        logger.info(
+            f"跨库检索合并 {len(merged)} 篇（来自 {len(collection_names)} 个知识库）"
+        )
+        return merged
 
     async def _async_embed_and_search(
         self,
