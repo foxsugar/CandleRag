@@ -123,6 +123,7 @@ async def run_agent_stream(
     temperature: float = 0.7,
     max_retries: int = 2,
     enable_web_search: bool = False,
+    system_extra: str = None,
 ) -> AsyncGenerator[dict, None]:
     """运行 Agent 工作流并流式返回 SSE 事件
 
@@ -164,6 +165,7 @@ async def run_agent_stream(
         "agent_thoughts": [],
         "tools_used": [],
         "router_decision": "",
+        "system_extra": system_extra or "",
     }
 
     # 状态累积器（合并 astream 各节点的部分更新）

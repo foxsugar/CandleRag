@@ -43,6 +43,7 @@ const navItems = [
   { to: '/analytics', icon: 'analytics', label: '统计' },
   { to: '/evaluation', icon: 'eval', label: '评测' },
   { to: '/agent', icon: 'agent', label: '智能体' },
+  { to: '/memory', icon: 'agent', label: '我的记忆' },
 ]
 </script>
 

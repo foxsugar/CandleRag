@@ -8,6 +8,7 @@ export interface UserInfo {
   avatar?: string
   is_active: boolean
   is_superuser: boolean
+  memory_enabled: boolean
   created_at?: string
   last_login_at?: string
 }

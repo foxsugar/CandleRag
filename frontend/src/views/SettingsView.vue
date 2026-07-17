@@ -61,6 +61,21 @@
         </div>
       </section>
 
+      <!-- 智能记忆 -->
+      <section class="card sect">
+        <h3 class="sect-title"><AppIcon name="agent" :size="16" /> 智能记忆</h3>
+        <div class="switch-row">
+          <div>
+            <div class="sr-title">启用长期记忆</div>
+            <div class="sr-desc">系统将从对话中自动学习你的事实与偏好，用于个性化回答</div>
+          </div>
+          <div class="switch" :class="{ on: memoryEnabled }" @click="toggleMemory" />
+        </div>
+        <button class="btn btn-ghost btn-sm" style="margin-top: 8px" @click="goMemory">
+          查看我的记忆
+        </button>
+      </section>
+
       <!-- 关于 -->
       <section class="card sect">
         <h3 class="sect-title"><AppIcon name="info" :size="16" /> 关于</h3>
@@ -75,6 +90,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import { useAuthStore } from '@/stores/auth'
 import { authApi } from '@/api/auth'
@@ -82,6 +98,8 @@ import { useUiStore } from '@/stores/ui'
 
 const auth = useAuthStore()
 const ui = useUiStore()
+const router = useRouter()
+const memoryEnabled = ref(true)
 
 const isDark = ref(document.documentElement.getAttribute('data-theme') === 'dark')
 const initial = computed(() => (auth.user?.display_name || auth.user?.username || 'U').charAt(0).toUpperCase())
@@ -130,9 +148,29 @@ async function savePw() {
   }
 }
 
+function toggleMemory() {
+  memoryEnabled.value = !memoryEnabled.value
+  saveMemory()
+}
+
+async function saveMemory() {
+  try {
+    await authApi.updateMe({ memory_enabled: memoryEnabled.value })
+    ui.success('记忆设置已更新')
+    await auth.fetchMe()
+  } catch (e: any) {
+    ui.error(e.message || '更新失败')
+  }
+}
+
+function goMemory() {
+  router.push('/memory')
+}
+
 onMounted(() => {
   if (auth.user) {
     profile.value = { display_name: auth.user.display_name, email: auth.user.email }
+    memoryEnabled.value = auth.user.memory_enabled
   }
 })
 </script>

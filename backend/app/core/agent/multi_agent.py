@@ -40,6 +40,7 @@ class MultiAgentState(TypedDict):
     final_answer: str
     agent_thoughts: list[dict]
     tools_used: list[str]
+    system_extra: Optional[str]
 
 
 SUPERVISOR_PROMPT = """你是一个多智能体调度主管（Supervisor）。请分析用户问题，决定需要哪些专家（Specialist）协作完成。
@@ -164,15 +165,21 @@ async def synthesizer_node(state: MultiAgentState) -> dict:
     if not outputs:
         # 无专家参与，直接回答
         from app.core.agent.specialists import _call_llm
+        sys_direct = "你是智能问答助手，请直接回答用户问题。"
+        if state.get("system_extra"):
+            sys_direct = f"{sys_direct}\n\n{state['system_extra']}"
         answer = await _call_llm([
-            {"role": "system", "content": "你是智能问答助手，请直接回答用户问题。"},
+            {"role": "system", "content": sys_direct},
             {"role": "user", "content": state["question"]},
         ], state.get("model"))
     else:
         parts = "\n\n".join(f"【{k}】\n{v}" for k, v in outputs.items())
         from app.core.agent.specialists import _call_llm
+        sys_syn = "你是答案综合官。请基于各专家提供的材料，给出最终、准确、结构化的回答，并标注信息来源类型。"
+        if state.get("system_extra"):
+            sys_syn = f"{sys_syn}\n\n{state['system_extra']}"
         answer = await _call_llm([
-            {"role": "system", "content": "你是答案综合官。请基于各专家提供的材料，给出最终、准确、结构化的回答，并标注信息来源类型。"},
+            {"role": "system", "content": sys_syn},
             {"role": "user", "content": f"用户问题：{state['question']}\n\n专家材料：\n{parts}"},
         ], state.get("model"))
 
@@ -234,6 +241,7 @@ async def run_multi_agent_stream(
     messages: list = None,
     model: Optional[str] = None,
     max_retries: int = 2,
+    system_extra: str = None,
 ) -> AsyncGenerator[dict, None]:
     """运行多 Agent 工作流并流式返回 SSE 事件"""
     graph = compile_multi_agent_graph()
@@ -251,6 +259,7 @@ async def run_multi_agent_stream(
         "final_answer": "",
         "agent_thoughts": [],
         "tools_used": [],
+        "system_extra": system_extra or "",
     }
     accumulated = dict(initial)
 

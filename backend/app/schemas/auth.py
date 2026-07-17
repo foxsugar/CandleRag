@@ -33,6 +33,7 @@ class UserInfo(BaseModel):
     email: str
     display_name: Optional[str] = None
     is_superuser: bool = False
+    memory_enabled: bool = True
 
     model_config = {"from_attributes": True}
 
@@ -40,6 +41,7 @@ class UserInfo(BaseModel):
 class UserUpdate(BaseModel):
     display_name: Optional[str] = None
     email: Optional[str] = None
+    memory_enabled: Optional[bool] = None
 
 
 class ChangePassword(BaseModel):

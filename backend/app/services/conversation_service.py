@@ -1,7 +1,6 @@
 """对话业务逻辑"""
 import logging
 from typing import List, Optional
-from uuid import uuid4
 
 from sqlalchemy import select, func, desc
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,7 +20,6 @@ class ConversationService:
                      user_id: Optional[str] = None) -> Conversation:
         """创建新对话"""
         conversation = Conversation(
-            id=str(uuid4()),
             title=title,
             kb_id=kb_id,
             agent_config=agent_config,
@@ -89,7 +87,6 @@ class ConversationService:
     ) -> Message:
         """添加消息到对话"""
         message = Message(
-            id=str(uuid4()),
             conversation_id=conversation_id,
             role=role,
             content=content,

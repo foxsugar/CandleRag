@@ -63,6 +63,12 @@ const routes = [
     component: () => import('@/views/SettingsView.vue'),
     meta: { title: '设置' },
   },
+  {
+    path: '/memory',
+    name: 'memory',
+    component: () => import('@/views/MemoryView.vue'),
+    meta: { title: '我的记忆' },
+  },
   { path: '/:pathMatch(.*)*', redirect: '/chat' },
 ]
 

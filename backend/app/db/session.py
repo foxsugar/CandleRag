@@ -52,3 +52,22 @@ async def init_db():
                 logger.info(f"Migrated: added {_tbl}.{_col}")
             except Exception as e:
                 logger.debug(f"Skip {_tbl}.{_col} migration: {e}")
+
+    # 迁移：user_memory 增加 mem_key（主题键，用于同类事实确定性覆盖）
+    async with async_engine.begin() as conn:
+        try:
+            await conn.execute(
+                text("ALTER TABLE user_memory ADD COLUMN mem_key VARCHAR(50) NULL")
+            )
+            logger.info("Migrated: added user_memory.mem_key")
+        except Exception as e:  # 列已存在（1060）等
+            logger.debug(f"Skip user_memory.mem_key migration: {e}")
+        # 唯一索引：同类主题在同一用户下唯一；已存在则忽略
+        try:
+            await conn.execute(
+                text("CREATE UNIQUE INDEX uq_user_mem_key "
+                     "ON user_memory (user_id, mem_type, mem_key)")
+            )
+            logger.info("Migrated: added user_memory.uq_user_mem_key")
+        except Exception as e:  # 索引已存在（1061）等
+            logger.debug(f"Skip user_memory.uq_user_mem_key migration: {e}")

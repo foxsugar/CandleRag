@@ -124,6 +124,15 @@ async def chat_completions(
     """SSE 流式聊天接口（支持多种策略 + Adaptive + A/B 测试）"""
     conv_service = ConversationService(db)
 
+    # 0. 用户记忆注入（个性化）：检索该用户历史记忆，注入后续 prompt
+    memory_block = ""
+    if settings.MEMORY_ENABLED and current_user.memory_enabled:
+        try:
+            from app.core.memory.extractor import build_memory_block
+            memory_block = await build_memory_block(db, current_user.id)
+        except Exception as e:
+            logger.warning(f"记忆检索失败，跳过注入: {e}")
+
     # 1. 获取或创建对话
     conversation_id = request.conversation_id
     if conversation_id:
@@ -208,24 +217,24 @@ async def chat_completions(
     if strategy == "multi_agent":
         return await _handle_multi_agent_mode(
             request, conversation_id, collection_name, history, conv_service, db, ab_ctx,
-            user_id=current_user.id)
+            user_id=current_user.id, memory_block=memory_block)
     if strategy in ("graph",):
         return await _handle_graph_mode(
             request, conversation_id, collection_name, history, vector_store, conv_service, db, ab_ctx,
-            user_id=current_user.id)
+            user_id=current_user.id, memory_block=memory_block)
     if strategy in ("direct", "web"):
         return await _handle_direct_mode(
             request, conversation_id, history, conv_service, db, ab_ctx,
-            user_id=current_user.id)
+            user_id=current_user.id, memory_block=memory_block)
     if strategy in ("naive", "rag"):
         return await _handle_rag_mode(
             request, conversation_id, collection_name, db, vector_store, conv_service, ab_ctx,
-            user_id=current_user.id)
+            user_id=current_user.id, memory_block=memory_block)
 
     # 默认 agent
     return await _handle_agent_mode(
         request, conversation_id, collection_name, history, conv_service, db, ab_ctx,
-        user_id=current_user.id)
+        user_id=current_user.id, memory_block=memory_block)
 
 
 # ========== 策略：Agent（Phase 2） ==========
@@ -239,6 +248,7 @@ async def _handle_agent_mode(
     db: AsyncSession,
     ab_ctx: Optional[dict] = None,
     user_id: str = None,
+    memory_block: str = None,
 ):
     from app.core.agent import run_agent_stream
 
@@ -262,6 +272,7 @@ async def _handle_agent_mode(
                 temperature=request.temperature,
                 max_retries=agent_cfg.max_retries if agent_cfg else 2,
                 enable_web_search=agent_cfg.enable_web_search if agent_cfg else False,
+                system_extra=memory_block,
             ):
                 event_type = event.get("event", "")
                 if event_type == "thinking":
@@ -311,6 +322,7 @@ async def _handle_rag_mode(
     conv_service: ConversationService,
     ab_ctx: Optional[dict] = None,
     user_id: str = None,
+    memory_block: str = None,
 ):
     pipeline = _create_pipeline(db, vector_store)
 
@@ -353,6 +365,8 @@ async def _handle_rag_mode(
 
             if pipeline.llm_client:
                 messages = build_rag_prompt(request.message, context)
+                if memory_block:
+                    messages.append({"role": "system", "content": memory_block})
                 tokens_input = sum(len(m["content"]) for m in messages) // 4
                 from litellm import acompletion
                 response = await acompletion(
@@ -403,6 +417,7 @@ async def _handle_graph_mode(
     db: AsyncSession,
     ab_ctx: Optional[dict] = None,
     user_id: str = None,
+    memory_block: str = None,
 ):
     async def event_generator():
         start_time = time.time()
@@ -439,6 +454,8 @@ async def _handle_graph_mode(
 
             # 生成
             messages = build_rag_prompt(request.message, context)
+            if memory_block:
+                messages.append({"role": "system", "content": memory_block})
             if history:
                 compressed = compress_history(history)
                 if compressed:
@@ -486,6 +503,7 @@ async def _handle_multi_agent_mode(
     db: AsyncSession,
     ab_ctx: Optional[dict] = None,
     user_id: str = None,
+    memory_block: str = None,
 ):
     from app.core.agent import run_multi_agent_stream
 
@@ -502,6 +520,7 @@ async def _handle_multi_agent_mode(
                 collection_name=collection_name,
                 messages=history_messages,
                 model=request.model,
+                system_extra=memory_block,
             ):
                 event_type = event.get("event", "")
                 if event_type == "thinking":
@@ -547,6 +566,7 @@ async def _handle_direct_mode(
     db: AsyncSession,
     ab_ctx: Optional[dict] = None,
     user_id: str = None,
+    memory_block: str = None,
 ):
     async def event_generator():
         start_time = time.time()
@@ -555,6 +575,8 @@ async def _handle_direct_mode(
             note = "（外部知识模式）" if request.strategy == "web" else ""
             yield {"event": "thinking", "data": json.dumps({"thought": f"{note}无需检索，直接回答..."})}
             messages = [{"role": "system", "content": "你是智能问答助手，请直接回答用户问题。"}]
+            if memory_block:
+                messages.append({"role": "system", "content": memory_block})
             if history:
                 compressed = compress_history(history)
                 if compressed:
@@ -644,6 +666,14 @@ async def _save_and_log(
             await db.commit()
         except Exception as e:
             logger.warning(f"A/B 事件上报失败: {e}")
+
+    # 触发异步记忆抽取（每轮对话后，按用户隔离；任务内会二次校验开关）
+    if settings.MEMORY_ENABLED and user_id:
+        try:
+            from app.tasks.memory_tasks import extract_memory
+            extract_memory.delay(user_id, conversation_id)
+        except Exception as e:
+            logger.warning(f"记忆抽取任务触发失败: {e}")
 
 
 # ========== GraphRAG 检索辅助 ==========

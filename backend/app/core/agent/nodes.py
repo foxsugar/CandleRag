@@ -435,6 +435,10 @@ async def generator_node(state: AgentState) -> dict:
         if compressed_history:
             messages.append({"role": "system", "content": f"对话历史：\n{compressed_history}"})
 
+    extra = state.get("system_extra")
+    if extra:
+        messages.append({"role": "system", "content": extra})
+
     messages.append({"role": "user", "content": question})
 
     try:

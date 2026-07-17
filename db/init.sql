@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS users (
     display_name VARCHAR(100),
     is_active TINYINT(1) NOT NULL DEFAULT 1,
     is_superuser TINYINT(1) NOT NULL DEFAULT 0,
+    memory_enabled TINYINT(1) NOT NULL DEFAULT 1,
     last_login_at DATETIME(3),
     created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
@@ -268,6 +269,28 @@ CREATE TABLE IF NOT EXISTS ab_assignments (
     FOREIGN KEY (variant_id) REFERENCES ab_variants(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- 用户长期记忆表（从对话中抽取的事实/偏好，按用户隔离，跨会话沉淀）
+-- mem_key：主题键（如 name / occupation），用于同类事实的确定性覆盖（upsert）。
+--          为空表示无法归类的事实，按 content 归一化去重。
+CREATE TABLE IF NOT EXISTS user_memory (
+    id VARCHAR(20) NOT NULL PRIMARY KEY,
+    user_id VARCHAR(20) NOT NULL,
+    mem_type VARCHAR(20) NOT NULL,
+    mem_key VARCHAR(50) NULL,
+    content TEXT NOT NULL,
+    importance FLOAT NOT NULL DEFAULT 0.5,
+    source VARCHAR(20) NOT NULL DEFAULT 'extracted',
+    hit_count INT NOT NULL DEFAULT 0,
+    last_used_at DATETIME(3),
+    expires_at DATETIME(3),
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    INDEX idx_user_type (user_id, mem_type),
+    INDEX idx_user_key (user_id, mem_type, mem_key),
+    INDEX idx_user_importance (user_id, importance),
+    UNIQUE KEY uq_user_mem_key (user_id, mem_type, mem_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS ab_events (
     id VARCHAR(20) NOT NULL PRIMARY KEY,
     experiment_id VARCHAR(20) NOT NULL,
@@ -289,3 +312,5 @@ CREATE TABLE IF NOT EXISTS ab_events (
     FOREIGN KEY (experiment_id) REFERENCES ab_experiments(id) ON DELETE CASCADE,
     FOREIGN KEY (variant_id) REFERENCES ab_variants(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+

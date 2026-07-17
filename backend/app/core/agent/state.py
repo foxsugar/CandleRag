@@ -23,3 +23,4 @@ class AgentState(TypedDict):
     agent_thoughts: list[dict]
     tools_used: list[str]
     router_decision: str  # "retrieve" | "direct" | "web_search"
+    system_extra: Optional[str]  # 注入的额外 system 上下文（如用户记忆）

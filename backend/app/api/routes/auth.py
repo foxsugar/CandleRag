@@ -130,6 +130,8 @@ async def update_me(
         if result.scalar_one_or_none():
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="邮箱已被使用")
         current_user.email = data.email
+    if data.memory_enabled is not None:
+        current_user.memory_enabled = data.memory_enabled
     await db.commit()
     await db.refresh(current_user)
     return UserInfo.model_validate(current_user)

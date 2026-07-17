@@ -10,7 +10,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from app.api.routes import (
     chat_router, knowledge_router, document_router, agent_router, analytics_router,
     auth_router, feedback_router, export_router, annotation_router, evaluation_router,
-    graphrag_router, ab_router,
+    graphrag_router, ab_router, memory_router,
 )
 from app.db.session import init_db, async_engine
 from app.config.settings import settings
@@ -96,6 +96,7 @@ app.include_router(evaluation_router, prefix="/api/v1/evaluation", tags=["Evalua
 # ── Phase 5 新路由 ──
 app.include_router(graphrag_router, prefix="/api/v1/graphrag", tags=["GraphRAG"])
 app.include_router(ab_router, prefix="/api/v1/ab", tags=["A/B Test"])
+app.include_router(memory_router, prefix="/api/v1/memory", tags=["Memory"])
 
 
 @app.get("/api/v1/health")
