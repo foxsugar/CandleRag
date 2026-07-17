@@ -41,7 +41,7 @@
 
 ```bash
 # 1. 克隆仓库
-git clone https://github.com/<your-org>/CandleRag.git
+git clone https://github.com/foxsugar/CandleRag.git
 cd CandleRag
 
 # 2. 配置环境变量

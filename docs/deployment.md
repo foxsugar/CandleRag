@@ -53,7 +53,7 @@
 ## 4. 一键部署（Docker Compose）
 
 ```bash
-git clone https://github.com/<your-org>/CandleRag.git && cd CandleRag
+git clone https://github.com/foxsugar/CandleRag.git && cd CandleRag
 cp .env.example .env
 # 编辑 .env
 
