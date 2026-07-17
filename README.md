@@ -1,6 +1,6 @@
-# RAG + Agent 智能问答系统
+# CandleRag
 
-> 融合 **RAG（检索增强生成）** 与 **Agent（智能代理）** 的开源智能问答系统，支持多知识库管理、混合检索、LangGraph 编排、知识库协作与分享。
+> **CandleRag** 是一个融合 **RAG（检索增强生成）** 与 **Agent（智能代理）** 的开源智能问答系统（烛火寓意"点亮知识"），支持多知识库管理、混合检索、LangGraph 编排、知识库协作与分享。
 
 [English](#english) | [中文文档](#中文文档)
 
@@ -41,8 +41,8 @@
 
 ```bash
 # 1. 克隆仓库
-git clone <repo-url>
-cd rag_learn
+git clone https://github.com/<your-org>/CandleRag.git
+cd CandleRag
 
 # 2. 配置环境变量
 cp .env.example .env
@@ -106,7 +106,7 @@ npm run build    # 生产构建输出到 dist/，由 nginx 托管
 ## 项目结构
 
 ```
-rag_learn/
+CandleRag/
 ├── backend/                  # FastAPI 后端
 │   ├── app/
 │   │   ├── main.py           # 应用入口（路由注册、生命周期、建表）
@@ -164,7 +164,7 @@ rag_learn/
 
 ## English
 
-**RAG + Agent Intelligent Q&A System** — an open-source RAG + Agent platform with multi-knowledge-base management, hybrid retrieval (dense + BM25 + RRF), LangGraph agent orchestration, Adaptive RAG, GraphRAG, reliability guards (Corrective RAG / Faithfulness), KB collaboration & sharing, complex-PDF hybrid parsing, and observability.
+**CandleRag** — an open-source RAG + Agent Intelligent Q&A System with multi-knowledge-base management, hybrid retrieval (dense + BM25 + RRF), LangGraph agent orchestration, Adaptive RAG, GraphRAG, reliability guards (Corrective RAG / Faithfulness), KB collaboration & sharing, complex-PDF hybrid parsing, and observability.
 
 - **Stack**: Vue 3 + Vite (frontend) · FastAPI + LangGraph + Chroma + MySQL + Redis + Celery + MinIO (backend).
 - **Quick start**: `cp .env.example .env && docker compose up -d` → frontend at `:3000`, API docs at `:8001/docs`.

@@ -1,6 +1,6 @@
 # 贡献指南
 
-感谢你考虑为 RAG + Agent 智能问答系统做出贡献！本文档说明如何参与。
+感谢你考虑为 **CandleRag**（RAG + Agent 智能问答系统）做出贡献！本文档说明如何参与。
 
 ## 行为准则
 
@@ -9,7 +9,7 @@
 ## 如何开始
 
 1. **Fork** 本仓库到你的账户。
-2. **Clone** 到本地：`git clone <your-fork> && cd rag_learn`。
+2. **Clone** 到本地：`git clone <your-fork> && cd CandleRag`。
 3. 创建分支：`git checkout -b feat/your-feature`（或 `fix/your-bug`）。
 
 ## 开发环境

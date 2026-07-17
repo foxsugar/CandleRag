@@ -1,6 +1,6 @@
 # 系统架构设计
 
-> 本文描述 RAG + Agent 智能问答系统的整体架构、数据模型、Agent 工作流与 API 设计。
+> 本文描述 **CandleRag**（RAG + Agent 智能问答系统）的整体架构、数据模型、Agent 工作流与 API 设计。
 > 向量库：Chroma（试用/中小规模）；元数据库：MySQL 8.0+。
 
 ---
