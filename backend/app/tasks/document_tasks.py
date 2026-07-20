@@ -15,6 +15,7 @@ from app.core.snowflake import next_id_str
 from app.db.models.document_chunk import DocumentChunk
 from app.db.models.knowledge import KnowledgeBase
 from app.config.settings import settings
+from app.core.security.injection_scan import scan_text
 from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
@@ -273,6 +274,15 @@ def process_document(self, document_id: str):
                             ))
 
                 logger.info(f"Split into {len(payloads)} payloads (strategy={stype})")
+
+                # L2/L4: 文档文本注入扫描（标记可疑分片，为 L4 可疑文档下架铺垫）
+                if settings.INJECTION_SCAN_ENABLED:
+                    _suspicious = sum(1 for _p in payloads if scan_text(_p.content)["hit"])
+                    if _suspicious:
+                        doc.is_flagged = True
+                        logger.warning(
+                            f"[注入扫描] 文档 {doc.filename} 含 {_suspicious} 个疑似注入分片，已标记 is_flagged"
+                        )
 
                 # 3. 生成嵌入并写入 Chroma
                 vector_store = get_vector_store()

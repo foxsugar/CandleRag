@@ -24,6 +24,7 @@ from app.db.models.ab_test import (
 )
 from app.db.models.kb_member import KBMember
 from app.db.models.kb_share import KBShare
+from app.db.models.audit_log import AuditLog
 
 __all__ = [
     "Base",
@@ -49,4 +50,5 @@ __all__ = [
     "ExperimentStatus",
     "KBMember",
     "KBShare",
+    "AuditLog",
 ]

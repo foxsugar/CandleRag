@@ -71,3 +71,13 @@ async def init_db():
             logger.info("Migrated: added user_memory.uq_user_mem_key")
         except Exception as e:  # 索引已存在（1061）等
             logger.debug(f"Skip user_memory.uq_user_mem_key migration: {e}")
+
+    # 迁移：documents 增加 is_flagged（L4 可疑文档下架标记）
+    async with async_engine.begin() as conn:
+        try:
+            await conn.execute(
+                text("ALTER TABLE documents ADD COLUMN is_flagged TINYINT(1) NOT NULL DEFAULT 0")
+            )
+            logger.info("Migrated: added documents.is_flagged")
+        except Exception as e:  # 列已存在（1060）等
+            logger.debug(f"Skip documents.is_flagged migration: {e}")

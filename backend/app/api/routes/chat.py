@@ -48,6 +48,7 @@ from app.db.models.user import User
 from app.schemas.chat import ChatRequest, AgentConfigSchema
 from app.services.conversation_service import ConversationService
 from app.config.settings import settings
+from app.core.security.injection_scan import scan_text, scan_web_results, detect_prompt_leak
 from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
@@ -122,6 +123,7 @@ def _create_pipeline(db: AsyncSession, vector_store: VectorStoreManager) -> RAGP
         retriever=retriever,
         vector_store=vector_store,
         llm_client=_get_llm_client(),
+        db=db,
     )
     return pipeline
 
@@ -135,6 +137,19 @@ async def chat_completions(
 ):
     """SSE 流式聊天接口（支持多种策略 + Adaptive + A/B 测试）"""
     conv_service = ConversationService(db)
+
+    # L2: 用户输入注入扫描
+    if settings.INJECTION_SCAN_ENABLED:
+        _scan = scan_text(request.message)
+        if _scan["hit"]:
+            if settings.INJECTION_SCAN_ACTION == "block":
+                raise HTTPException(
+                    status_code=400,
+                    detail="输入包含疑似提示词注入内容，已拒绝处理。",
+                )
+            logger.warning(
+                f"[注入扫描] 用户输入疑似注入 matched={_scan['matched']} query={request.message[:80]}"
+            )
 
     # 0. 用户记忆注入（个性化）：检索该用户历史记忆，注入后续 prompt
     memory_block = ""
@@ -492,7 +507,7 @@ async def _handle_rag_mode(
                 if grade["decision"] == "refuse":
                     refusal = True
                 elif grade["decision"] == "web" and settings.WEB_SEARCH_ENABLED:
-                    web_results = await run_web_search(request.message)
+                    web_results = scan_web_results(await run_web_search(request.message))
                     if web_results:
                         context = format_web_context(web_results)
                         citations = web_results_to_citations(web_results)
@@ -771,7 +786,7 @@ async def _handle_direct_mode(
         try:
             if is_web and settings.WEB_SEARCH_ENABLED:
                 yield {"event": "thinking", "data": json.dumps({"thought": "正在联网检索最新信息..."})}
-                web_results = await run_web_search(request.message)
+                web_results = scan_web_results(await run_web_search(request.message))
                 if web_results:
                     context = format_web_context(web_results)
                     citations = web_results_to_citations(web_results)
@@ -855,6 +870,11 @@ async def _save_and_log(
     ab_ctx: Optional[dict] = None,
     user_id: Optional[str] = None,
 ):
+    # L2: 输出侧提示词泄露检测（仅日志，不阻断）
+    if settings.INJECTION_SCAN_ENABLED and content:
+        if detect_prompt_leak(content):
+            logger.warning(f"[注入扫描] 模型输出疑似泄露系统提示词 conversation={conversation_id}")
+
     latency_ms = int((time.time() - start_time) * 1000)
     if not tokens_input:
         tokens_input = len(request.message) // 4 if request else 0

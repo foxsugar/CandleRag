@@ -24,10 +24,12 @@ class RAGPipeline:
         use_reranker: bool = True,
         use_context_compression: bool = True,
         use_hybrid: Optional[bool] = None,
+        db=None,
     ):
         self.retriever = retriever
         self.vector_store = vector_store
         self.llm_client = llm_client
+        self.db = db  # L4: 可选，用于检索时过滤被标记(is_flagged)的文档
         self.use_reranker = use_reranker
         self.use_context_compression = use_context_compression
         # 混合检索默认跟随全局开关；若检索器不支持则自动回退纯向量
@@ -75,6 +77,34 @@ class RAGPipeline:
                 logger.info(f"Reranked {len(results)} results for query")
 
             logger.info(f"Retrieved {len(results)} documents from '{collection_name}'")
+
+            # L4: 过滤被标记(is_flagged)的文档（管理员已下架）
+            if self.db is not None and results:
+                try:
+                    from sqlalchemy import select
+                    from app.db.models.document import Document
+
+                    _doc_ids = {
+                        d.get("metadata", {}).get("document_id")
+                        for d in results
+                        if d.get("metadata", {}).get("document_id")
+                    }
+                    if _doc_ids:
+                        _res = await self.db.execute(
+                            select(Document.id).where(
+                                Document.id.in_(_doc_ids), Document.is_flagged.is_(True)
+                            )
+                        )
+                        _flagged = {r[0] for r in _res.all()}
+                        if _flagged:
+                            results = [
+                                d for d in results
+                                if d.get("metadata", {}).get("document_id") not in _flagged
+                            ]
+                            logger.info(f"L4: 已下架 {len(_flagged)} 个被标记文档的检索结果")
+                except Exception as _e:
+                    logger.warning(f"L4 flagged 过滤失败（跳过）: {_e}")
+
             return results
         except Exception as e:
             logger.error(f"Retrieval failed: {e}")

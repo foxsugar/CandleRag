@@ -5,6 +5,7 @@ from typing import Optional
 from langchain_core.tools import tool
 
 from app.core.rag.web_search import web_search as _web_search, format_web_context
+from app.core.security.injection_scan import scan_web_results
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +59,7 @@ async def web_search(query: str) -> str:
     Args:
         query: 搜索查询
     """
-    results = await _web_search(query)
+    results = scan_web_results(await _web_search(query))
 
     if not results:
         return "（网络搜索未返回结果，可能未配置搜索服务或网络不可用。）"

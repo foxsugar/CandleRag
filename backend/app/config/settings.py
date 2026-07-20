@@ -188,6 +188,11 @@ class Settings(BaseSettings):
     FAITHFULNESS_ENABLED: bool = True
     FAITHFULNESS_MIN_SCORE: float = 0.5          # 低于该分视为不忠实，附警告
 
+    # ── L2: 防提示词注入扫描（输入/输出过滤）──
+    INJECTION_SCAN_ENABLED: bool = True          # 总开关
+    INJECTION_SCAN_ACTION: str = "flag"          # flag=仅记录日志；block=拒绝请求
+    INJECTION_SCAN_EXTRA_PATTERNS: list = []     # 额外正则 [{name, pattern}]，运维可扩展
+
     # ── P2-6: 语义缓存（相同/近似问题复用检索+生成结果）──
     SEMANTIC_CACHE_ENABLED: bool = True         # 关闭则每次都走完整检索+LLM
     SEMANTIC_CACHE_SIMILARITY: float = 0.96     # 余弦相似度 >= 该值视为命中缓存

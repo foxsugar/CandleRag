@@ -1,5 +1,5 @@
 from typing import Optional
-from sqlalchemy import String, Text, Integer, BigInteger, Enum, ForeignKey, JSON
+from sqlalchemy import String, Text, Integer, BigInteger, Enum, ForeignKey, JSON, Boolean
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.models.base import Base, SnowflakeMixin, TimestampMixin
@@ -30,3 +30,6 @@ class Document(Base, SnowflakeMixin, TimestampMixin):
     chunk_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     page_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     meta_data: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    is_flagged: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="0"
+    )

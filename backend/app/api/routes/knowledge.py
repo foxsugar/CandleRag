@@ -25,6 +25,7 @@ from app.services.knowledge_service import KnowledgeService
 from app.services.kb_collaboration_service import KBCollaborationService
 from app.services.document_service import DocumentService
 from app.core.rag.url_ingest import fetch_url_text
+from app.core.security.audit import log_audit
 from app.config.settings import settings
 
 logger = logging.getLogger(__name__)
@@ -85,6 +86,10 @@ async def create_knowledge_base(
     # P2-9: 创建者加入成员表并设为 owner
     collab = KBCollaborationService(db)
     await collab.add_member(kb.id, user.id, "owner")
+    # L3: 审计知识库创建
+    await log_audit(
+        db, action="kb.create", user_id=user.id, kb_id=kb.id, target=kb.name,
+    )
     return _kb_to_response(kb)
 
 
@@ -124,6 +129,7 @@ async def delete_knowledge_base(
     kb_id: str,
     db: AsyncSession = Depends(get_db),
     vector_store: VectorStoreManager = Depends(get_vector_store),
+    current_user: User = Depends(require_user),
     _: User = Depends(require_kb_role("owner")),
 ):
     """删除知识库（含 Chroma 集合，需 owner）"""
@@ -131,6 +137,10 @@ async def delete_knowledge_base(
     success = await service.delete(kb_id)
     if not success:
         raise HTTPException(status_code=404, detail="知识库不存在")
+    # L3: 审计知识库删除
+    await log_audit(
+        db, action="kb.delete", user_id=current_user.id, kb_id=kb_id,
+    )
     return {"message": "知识库已删除"}
 
 
@@ -232,6 +242,7 @@ async def add_kb_member(
     kb_id: str,
     payload: KBMemberAdd,
     db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_user),
 ):
     """邀请成员（需 admin 及以上）"""
     collab = KBCollaborationService(db)
@@ -239,6 +250,11 @@ async def add_kb_member(
         m = await collab.add_member(kb_id, payload.user_id, payload.role)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    # L3: 审计成员添加
+    await log_audit(
+        db, action="kb.member.add", user_id=current_user.id, kb_id=kb_id,
+        target=payload.user_id, detail=f"role={payload.role}",
+    )
     return KBMemberResponse(
         id=m.id,
         kb_id=m.kb_id,
@@ -259,6 +275,7 @@ async def update_kb_member_role(
     user_id: str,
     payload: KBMemberUpdate,
     db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_user),
 ):
     """修改成员角色（需 admin 及以上）"""
     collab = KBCollaborationService(db)
@@ -268,6 +285,11 @@ async def update_kb_member_role(
         raise HTTPException(status_code=400, detail=str(e))
     if not ok:
         raise HTTPException(status_code=404, detail="该用户不是知识库成员")
+    # L3: 审计成员角色修改
+    await log_audit(
+        db, action="kb.member.update_role", user_id=current_user.id, kb_id=kb_id,
+        target=user_id, detail=f"role={payload.role}",
+    )
     # 返回更新后的真实成员记录
     rows = await collab.list_members(kb_id)
     for m, username, display_name in rows:
@@ -293,6 +315,7 @@ async def remove_kb_member(
     kb_id: str,
     user_id: str,
     db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_user),
 ):
     """移除成员（需 admin 及以上；不能移除 owner）"""
     collab = KBCollaborationService(db)
@@ -302,6 +325,11 @@ async def remove_kb_member(
         raise HTTPException(status_code=400, detail=str(e))
     if not ok:
         raise HTTPException(status_code=404, detail="该用户不是知识库成员")
+    # L3: 审计成员移除
+    await log_audit(
+        db, action="kb.member.remove", user_id=current_user.id, kb_id=kb_id,
+        target=user_id,
+    )
     return {"message": "已移除成员"}
 
 
@@ -359,6 +387,11 @@ async def create_kb_share(
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    # L3: 审计分享链接创建
+    await log_audit(
+        db, action="kb.share.create", user_id=user.id, kb_id=kb_id,
+        target=s.token, detail=f"permission={payload.permission}",
+    )
     return KBShareResponse(
         id=s.id,
         kb_id=s.kb_id,
@@ -378,10 +411,16 @@ async def revoke_kb_share(
     kb_id: str,
     share_id: str,
     db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_user),
 ):
     """撤销分享链接（需 admin 及以上）"""
     collab = KBCollaborationService(db)
     ok = await collab.revoke_share(kb_id, share_id)
     if not ok:
         raise HTTPException(status_code=404, detail="分享链接不存在")
+    # L3: 审计分享链接撤销
+    await log_audit(
+        db, action="kb.share.revoke", user_id=current_user.id, kb_id=kb_id,
+        target=share_id,
+    )
     return {"message": "已撤销分享链接"}

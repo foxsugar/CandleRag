@@ -9,15 +9,18 @@ from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, 
 from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_db, get_vector_store, require_user
+from app.api.deps import get_db, get_vector_store, require_user, require_superuser
 from app.db.vector_store import VectorStoreManager
-from app.db.models.document import DocumentStatus
+from app.db.models.document import Document, DocumentStatus
+from app.db.models.user import User
 from app.schemas.document import DocumentResponse, DocumentListResponse
 from app.services.document_service import DocumentService
 from app.services.knowledge_service import KnowledgeService
 from app.core.rag.highlight import compute_highlights, compute_semantic_highlights
+from app.core.security.audit import log_audit
 from app.config.settings import settings
 from app.tasks.celery_app import celery_app
+from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
@@ -79,6 +82,7 @@ async def upload_document(
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
     vector_store: VectorStoreManager = Depends(get_vector_store),
+    current_user: User = Depends(require_user),
 ):
     """上传文档到知识库"""
     # 验证知识库存在
@@ -117,6 +121,12 @@ async def upload_document(
 
     # 触发文档处理（Celery 异步 / 同步回退）
     _dispatch_or_process(doc.id)
+
+    # L3: 审计文档上传
+    await log_audit(
+        db, action="document.upload", user_id=current_user.id, kb_id=kb_id,
+        target=doc.filename, detail=f"file_type={file_type} size={file_size}",
+    )
 
     return _doc_to_response(doc)
 
@@ -158,12 +168,17 @@ async def delete_document(
     doc_id: str,
     db: AsyncSession = Depends(get_db),
     vector_store: VectorStoreManager = Depends(get_vector_store),
+    current_user: User = Depends(require_user),
 ):
     """删除文档（含 Chroma 向量）"""
     doc_service = DocumentService(db, vector_store)
     success = await doc_service.delete_document(doc_id)
     if not success:
         raise HTTPException(status_code=404, detail="文档不存在")
+    # L3: 审计文档删除
+    await log_audit(
+        db, action="document.delete", user_id=current_user.id, target=doc_id,
+    )
     return {"message": "文档已删除"}
 
 
@@ -220,11 +235,65 @@ async def get_chunk_full(
     }
 
 
+# ========== L4: 可疑文档检测与响应（管理员） ==========
+
+@router.get("/documents/flagged", response_model=dict)
+async def list_flagged_documents(
+    db: AsyncSession = Depends(get_db),
+    vector_store: VectorStoreManager = Depends(get_vector_store),
+    _: User = Depends(require_superuser),
+):
+    """L4: 列出被标记为疑似注入/可疑的文档（管理员）"""
+    result = await db.execute(select(Document).where(Document.is_flagged.is_(True)))
+    docs = result.scalars().all()
+    return {
+        "items": [_doc_to_response(d) for d in docs],
+        "total": len(docs),
+    }
+
+
+@router.post("/documents/{doc_id}/flag")
+async def flag_document(
+    doc_id: str,
+    db: AsyncSession = Depends(get_db),
+    vector_store: VectorStoreManager = Depends(get_vector_store),
+    current_user: User = Depends(require_superuser),
+):
+    """L4: 手动标记文档为可疑（下架其检索）"""
+    doc_service = DocumentService(db, vector_store)
+    doc = await doc_service.get_by_id(doc_id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="文档不存在")
+    doc.is_flagged = True
+    await db.commit()
+    await log_audit(db, action="document.flag", user_id=current_user.id, target=doc_id)
+    return {"message": "文档已标记为可疑，已下架检索", "doc_id": doc_id}
+
+
+@router.post("/documents/{doc_id}/unflag")
+async def unflag_document(
+    doc_id: str,
+    db: AsyncSession = Depends(get_db),
+    vector_store: VectorStoreManager = Depends(get_vector_store),
+    current_user: User = Depends(require_superuser),
+):
+    """L4: 解除文档可疑标记（恢复检索）"""
+    doc_service = DocumentService(db, vector_store)
+    doc = await doc_service.get_by_id(doc_id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="文档不存在")
+    doc.is_flagged = False
+    await db.commit()
+    await log_audit(db, action="document.unflag", user_id=current_user.id, target=doc_id)
+    return {"message": "文档已解除可疑标记，恢复检索", "doc_id": doc_id}
+
+
 @router.post("/documents/{doc_id}/reindex")
 async def reindex_document(
     doc_id: str,
     db: AsyncSession = Depends(get_db),
     vector_store: VectorStoreManager = Depends(get_vector_store),
+    current_user: User = Depends(require_user),
 ):
     """重新索引文档"""
     doc_service = DocumentService(db, vector_store)
@@ -234,4 +303,9 @@ async def reindex_document(
 
     # 重新触发处理（Celery 异步 / 同步回退）
     _dispatch_or_process(doc_id)
+    # L3: 审计文档重建索引
+    await log_audit(
+        db, action="document.reindex", user_id=current_user.id, kb_id=doc.kb_id,
+        target=doc_id,
+    )
     return {"message": "已重新触发文档处理"}
